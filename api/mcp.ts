@@ -28,7 +28,8 @@ const HOOK: Address = "0x5E320eA6278107968C119942E57d876c5F922AcC";
 const QUOTER: Address = "0x0d5e0F971ED27FBfF6c2837bf31316121532048D";
 const STATE_VIEW: Address = "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71";
 /** The official $KIPS on Base; empty until it launches there. */
-const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
+// The official $KIPS on Base; VITE_OFFICIAL_TOKEN can override it.
+const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "0x03fDE0DCDE658Fb1b2862aE4f8f521140208cccc").toLowerCase();
 const HIDDEN = new Set<string>([]);
 /** KIPS moved to Base after this block. */
 const KIPS_START_BLOCK = 75_270_000n;
