@@ -109,6 +109,13 @@ p { margin: 0; }
 .icon-btn { background: none; border: 0; padding: 8px; color: var(--muted); cursor: pointer; display: grid; place-items: center; border-radius: 6px; }
 .icon-btn:hover { color: var(--fg); }
 .menu-btn { display: none; }
+/* Desktop: logo left, menu centred in the bar, actions right. */
+@media (min-width: 861px) {
+  .nav-in { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .nav-in .brand { justify-self: start; }
+  .links { flex: none; justify-content: center; }
+  .nav-end { justify-self: end; margin-left: 0; }
+}
 @media (max-width: 860px) {
   .menu-btn { display: grid; }
   .links {
