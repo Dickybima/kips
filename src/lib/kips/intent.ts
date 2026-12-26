@@ -36,7 +36,8 @@ const ALIASES: Record<string, keyof Answers> = {
   payout: "wallet",
   fee: "tax",
   tax: "tax",
-  buyback: "buyback",
+  burn: "burn",
+  buyback: "burn",
   buy: "buy",
 };
 

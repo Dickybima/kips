@@ -1,25 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { formatUnits, type Address } from "viem";
 import { safeUrl } from "../lib/kips/agent";
 import { errMsg, fmt, parseAmount, pct, shortAddr } from "../lib/format";
-import { NATIVE_QUOTE, explorerLink } from "../lib/pons/chain";
-import {
-  graduationProgressBps,
-  minTokensOutForBuy,
-  minWithSlippage,
-  quoteBuy,
-  quoteSell,
-} from "../lib/pons/quote";
-import {
-  readBalances,
-  readCurveState,
-  readLaunched,
-  readTokenMeta,
-  type CurveState,
-  type Launched,
-  type TokenMeta,
-} from "../lib/pons/read";
-import { buy, sell } from "../lib/pons/write";
+import { NATIVE, explorerLink } from "../lib/chain/chain";
+import { minWithSlippage, quoteBuy, quoteSell } from "../lib/chain/quote";
+import { readBalances, readPool, readPoolState, readTokenMeta, type PoolInfo, type PoolState, type TokenMeta } from "../lib/chain/read";
+import { buy, sell } from "../lib/chain/write";
 import { useWallet } from "../lib/wallet";
 import { CopyButton } from "../components/Ui";
 import { isOfficial } from "../lib/kips/official";
@@ -29,22 +15,21 @@ import { Logo } from "./Explore";
 
 const SLIPPAGE_BPS = 300n;
 const REFRESH_MS = 8000;
-const WAD = 10n ** 18n;
 
 export function AgentPage({ token }: { token: Address }) {
   const { account } = useWallet();
-  const [launched, setLaunched] = useState<Launched | null | undefined>(undefined);
+  const [pool, setPool] = useState<PoolInfo | null | undefined>(undefined);
   const [meta, setMeta] = useState<TokenMeta | null>(null);
-  const [curve, setCurve] = useState<CurveState | null>(null);
+  const [state, setState] = useState<PoolState | null>(null);
   const [balances, setBalances] = useState<{ eth: bigint; tokens: bigint; supply: bigint } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let live = true;
-    Promise.all([readLaunched(token), readTokenMeta(token).catch(() => null)]).then(
-      ([l, m]) => {
+    Promise.all([readPool(token), readTokenMeta(token).catch(() => null)]).then(
+      ([p, m]) => {
         if (!live) return;
-        setLaunched(l);
+        setPool(p);
         setMeta(m);
       },
       (e) => live && setError(errMsg(e)),
@@ -55,17 +40,14 @@ export function AgentPage({ token }: { token: Address }) {
   }, [token]);
 
   const refresh = useCallback(async () => {
-    if (!launched) return;
-    const [c, b] = await Promise.all([
-      readCurveState(launched.curve, account),
-      account ? readBalances(token, account) : null,
-    ]);
-    setCurve(c);
+    if (!pool) return;
+    const [s, b] = await Promise.all([readPoolState(pool), account ? readBalances(token, account) : null]);
+    setState(s);
     setBalances(b);
-  }, [launched, account, token]);
+  }, [pool, account, token]);
 
   useEffect(() => {
-    if (!launched) return;
+    if (!pool) return;
     let live = true;
     const tick = () => refresh().catch((e) => live && setError(errMsg(e)));
     void tick();
@@ -74,7 +56,7 @@ export function AgentPage({ token }: { token: Address }) {
       live = false;
       clearInterval(id);
     };
-  }, [launched, refresh]);
+  }, [pool, refresh]);
 
   const shell = (body: React.ReactNode) => (
     <section className="wrap section token-page">
@@ -86,20 +68,16 @@ export function AgentPage({ token }: { token: Address }) {
     </section>
   );
 
-  if (error && launched === undefined) return shell(<p className="note bad">Could not read this token: {error}</p>);
-  if (launched === undefined) return shell(<p className="muted">loading agent…</p>);
-  if (launched === null) {
+  if (error && pool === undefined) return shell(<p className="note bad">Could not read this token: {error}</p>);
+  if (pool === undefined) return shell(<p className="muted">loading agent…</p>);
+  if (pool === null) {
     return shell(
       <p className="note bad">
-        <code>{token}</code> is not a token KIPS can open.
+        <code>{token}</code> is not a Clanker token on Base, so KIPS cannot open it.
       </p>,
     );
   }
 
-  const onCurve = launched.phase === 0 && curve !== null && !curve.graduated;
-  const priceWei = curve && curve.tokenReserve > 0n ? (curve.quoteReserve * WAD) / curve.tokenReserve : null;
-  const progress = curve ? graduationProgressBps(curve.realQuoteReserve, launched.graduationThreshold) : 0;
-  const tokenUrl = explorerLink("address", token);
   const endpoint = meta?.profile ? safeUrl(meta.profile.endpoint) : null;
   const links = meta
     ? ([
@@ -111,6 +89,7 @@ export function AgentPage({ token }: { token: Address }) {
         .map(([label, raw]) => [label, safeUrl(raw)] as const)
         .filter((l): l is readonly [typeof l[0], string] => l[1] !== null)
     : [];
+  const surcharge = state !== null && (state.buyTaxBps > pool.buyTaxBps || state.sellTaxBps > pool.sellTaxBps);
 
   return shell(
     <div className="two">
@@ -121,13 +100,9 @@ export function AgentPage({ token }: { token: Address }) {
             <h1 className="token-name">{meta?.name ?? shortAddr(token)}</h1>
             <div className="muted">
               ${meta?.symbol ?? "?"} ·{" "}
-              {tokenUrl ? (
-                <a href={tokenUrl} target="_blank" rel="noopener noreferrer">
-                  {shortAddr(token)}
-                </a>
-              ) : (
-                <code>{shortAddr(token)}</code>
-              )}{" "}
+              <a href={explorerLink("token", token)} target="_blank" rel="noopener noreferrer">
+                {shortAddr(token)}
+              </a>{" "}
               <CopyButton value={token} label="Copy" className="chip chip-sm" />
             </div>
           </div>
@@ -146,8 +121,8 @@ export function AgentPage({ token }: { token: Address }) {
             the account unless they launched it themselves.
           </p>
         )}
-        {!meta?.profile && !isOfficial(token) && (
-          <p className="note">This token was launched without a KIPS agent profile.</p>
+        {meta && !meta.kips && !isOfficial(token) && (
+          <p className="note">This Clanker token was not launched through KIPS.</p>
         )}
         <p className="pre">{meta?.about || "No description."}</p>
 
@@ -174,14 +149,26 @@ export function AgentPage({ token }: { token: Address }) {
               </dd>
             </>
           )}
-          <dt>Agent wallet (fee recipient)</dt>
-          <dd>{shortAddr(launched.creatorFeeRecipient)}</dd>
-          <dt>Launched by</dt>
-          <dd>{shortAddr(launched.deployer)}</dd>
-          <dt>Creator fee</dt>
-          <dd>{pct(launched.creatorTaxBps)}</dd>
-          <dt>Buyback</dt>
-          <dd>{launched.buybackEnabled ? "On" : "Off"}</dd>
+          <dt>Agent wallet (tax recipient)</dt>
+          <dd>
+            <a href={explorerLink("address", pool.creatorFeeRecipient)} target="_blank" rel="noopener noreferrer">
+              {shortAddr(pool.creatorFeeRecipient)}
+            </a>
+          </dd>
+          <dt>Creator</dt>
+          <dd>{shortAddr(pool.creator)}</dd>
+          <dt>Trading tax</dt>
+          <dd>
+            {pct(pool.buyTaxBps)} buy · {pct(pool.sellTaxBps)} sell
+          </dd>
+          <dt>Burned from each tax</dt>
+          <dd>{pool.burnShareBps > 0 ? pct(pool.burnShareBps) : "None"}</dd>
+          {pool.launchTime > 0 && (
+            <>
+              <dt>Launched</dt>
+              <dd>{new Date(pool.launchTime * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</dd>
+            </>
+          )}
         </dl>
 
         {links.length > 0 && (
@@ -194,50 +181,29 @@ export function AgentPage({ token }: { token: Address }) {
           </div>
         )}
 
-        {isOfficial(token) && <BurnPanel token={token} symbol={meta?.symbol ?? "KIPS"} />}
+        {(isOfficial(token) || pool.burnShareBps > 0) && <BurnPanel token={token} symbol={meta?.symbol ?? "tokens"} />}
       </section>
 
       <aside className="panel">
-        <h3>bonding_curve</h3>
-        <div className="meter" role="progressbar" aria-valuenow={progress / 100} aria-valuemin={0} aria-valuemax={100}>
-          <div style={{ width: `${progress / 100}%` }} />
-        </div>
+        <h3>uniswap_v4_pool</h3>
         <dl>
-          <dt>Progress to graduation</dt>
-          <dd>{pct(progress)}</dd>
-          <dt>Raised</dt>
-          <dd>
-            {curve ? fmt(curve.realQuoteReserve) : "…"} / {fmt(launched.graduationThreshold)} ETH
-          </dd>
           <dt>Price</dt>
-          <dd>{priceWei !== null ? `${fmt(priceWei, 6)} ETH` : "…"}</dd>
-          {priceWei !== null && balances && (
-            <>
-              <dt>Market cap</dt>
-              <dd>{fmt((priceWei * balances.supply) / WAD)} ETH</dd>
-            </>
-          )}
+          <dd>{state ? `${fmt(state.priceWei, 6)} ETH` : "…"}</dd>
+          <dt>Market cap</dt>
+          <dd>{state ? `${fmt(state.marketCap)} ETH` : "…"}</dd>
+          <dt>Tax now</dt>
+          <dd>{state ? `${pct(state.buyTaxBps)} buy · ${pct(state.sellTaxBps)} sell` : "…"}</dd>
+          <dt>Network</dt>
+          <dd>Base</dd>
         </dl>
+        {surcharge && (
+          <p className="note">This token launched seconds ago: an anti-snipe tax applies and falls to the normal rate shortly.</p>
+        )}
 
-        {launched.pairToken !== NATIVE_QUOTE ? (
-          <p className="note">This curve is paired with a token other than ETH. KIPS only trades ETH pairs for now.</p>
-        ) : !curve ? (
-          <p className="muted">Reading curve…</p>
-        ) : !onCurve ? (
-          <p className="note">
-            This token has graduated from its bonding curve. It now trades in its Uniswap v4 pool on Robinhood Chain.
-          </p>
-        ) : curve.readyToGraduate ? (
-          <p className="note">The curve is sold out and waiting to graduate to Uniswap v4.</p>
+        {pool.quote !== NATIVE ? (
+          <p className="note">This pool is paired with a token other than ETH. KIPS only trades ETH pairs for now.</p>
         ) : (
-          <Trade
-            token={token}
-            curveAddress={launched.curve}
-            curve={curve}
-            symbol={meta?.symbol ?? "tokens"}
-            balances={balances}
-            onDone={refresh}
-          />
+          <Trade pool={pool} symbol={meta?.symbol ?? "tokens"} balances={balances} onDone={refresh} />
         )}
         {error && <p className="note bad">{error}</p>}
       </aside>
@@ -245,51 +211,59 @@ export function AgentPage({ token }: { token: Address }) {
   );
 }
 
-function Trade(props: {
-  token: Address;
-  curveAddress: Address;
-  curve: CurveState;
-  symbol: string;
-  balances: { eth: bigint; tokens: bigint } | null;
-  onDone: () => Promise<void>;
-}) {
-  const { token, curveAddress, curve, symbol, balances, onDone } = props;
+type Quote = { side: "buy" | "sell"; amount: bigint; out: bigint; min: bigint } | { error: string } | null;
+
+function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint; tokens: bigint } | null; onDone: () => Promise<void> }) {
+  const { pool, symbol, balances, onDone } = props;
   const { account, connect, getClient } = useWallet();
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [quote, setQuote] = useState<Quote>(null);
+  const [quoting, setQuoting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const amount = parseAmount(input);
 
-  const quote = useMemo(() => {
-    if (amount === null) return null;
-    try {
-      if (side === "buy") {
-        const q = quoteBuy(curve, curve.sellable, amount, curve.feeBps, curve.creatorTaxBps, curve.snipeTaxBps);
-        return { side, q, out: q.tokensOut, min: minTokensOutForBuy(amount, q, SLIPPAGE_BPS) } as const;
-      }
-      const q = quoteSell(curve, amount, curve.feeBps, curve.creatorTaxBps);
-      return { side, q, out: q.quoteOut, min: minWithSlippage(q.quoteOut, SLIPPAGE_BPS) } as const;
-    } catch (e) {
-      return { error: errMsg(e) } as const;
+  // Quotes come from the chain, so they are fetched once typing pauses.
+  useEffect(() => {
+    if (amount === null || amount === 0n) {
+      setQuote(null);
+      return;
     }
-  }, [amount, side, curve]);
+    let live = true;
+    setQuoting(true);
+    const t = setTimeout(async () => {
+      try {
+        const q = side === "buy" ? await quoteBuy(pool, amount) : await quoteSell(pool, amount);
+        if (live) setQuote({ side, amount, out: q.amountOut, min: minWithSlippage(q.amountOut, SLIPPAGE_BPS) });
+      } catch (e) {
+        if (live) setQuote({ error: errMsg(e) });
+      } finally {
+        if (live) setQuoting(false);
+      }
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [amount, side, pool]);
 
   const balance = balances ? (side === "buy" ? balances.eth : balances.tokens) : null;
   const overBalance = amount !== null && balance !== null && amount > balance;
-  const ready = !!account && quote !== null && !("error" in quote) && !overBalance && !busy;
+  const current = quote && !("error" in quote) && quote.side === side && quote.amount === amount ? quote : null;
+  const ready = !!account && current !== null && !overBalance && !busy && !quoting;
 
   async function submit() {
-    if (!account || amount === null || !quote || "error" in quote) return;
+    if (!account || !current) return;
     setBusy(true);
     setStatus(null);
     try {
       const wallet = await getClient();
-      if (quote.side === "buy") await buy(wallet, account, curveAddress, amount, quote.min);
-      else await sell(wallet, account, token, curveAddress, amount, quote.min);
+      if (current.side === "buy") await buy(wallet, account, pool, current.amount, current.min);
+      else await sell(wallet, account, pool, current.amount, current.min);
       setInput("");
-      setStatus({ ok: true, text: quote.side === "buy" ? "Buy confirmed." : "Sell confirmed." });
+      setStatus({ ok: true, text: current.side === "buy" ? "Buy confirmed." : "Sell confirmed." });
       await onDone();
     } catch (e) {
       setStatus({ ok: false, text: errMsg(e) });
@@ -300,6 +274,7 @@ function Trade(props: {
 
   const inUnit = side === "buy" ? "ETH" : symbol;
   const outUnit = side === "buy" ? symbol : "ETH";
+  const taxBps = side === "buy" ? pool.buyTaxBps : pool.sellTaxBps;
 
   return (
     <div className="trade">
@@ -329,29 +304,21 @@ function Trade(props: {
       </label>
 
       {quote && "error" in quote && <p className="note bad">{quote.error}</p>}
-      {quote && !("error" in quote) && (
+      {quoting && !current && <p className="muted small">Quoting on Base…</p>}
+      {current && (
         <dl>
           <dt>You receive about</dt>
           <dd>
-            {fmt(quote.out)} {outUnit}
+            {fmt(current.out)} {outUnit}
           </dd>
-          <dt>Fees (protocol + creator)</dt>
-          <dd>{fmt(quote.q.fee + quote.q.tax, 6)} ETH</dd>
-          {quote.side === "buy" && quote.q.snipeTax > 0n && (
-            <>
-              <dt>Launch snipe tax ({pct(quote.q.snipeTaxBps)})</dt>
-              <dd>{fmt(quote.q.snipeTax, 6)} ETH</dd>
-            </>
-          )}
-          {quote.side === "buy" && quote.q.refund > 0n && (
-            <>
-              <dt>Refunded (curve sells out)</dt>
-              <dd>{fmt(quote.q.refund)} ETH</dd>
-            </>
-          )}
+          <dt>Tax (included)</dt>
+          <dd>{pct(taxBps)}</dd>
           <dt>Max slippage</dt>
           <dd>{pct(SLIPPAGE_BPS)}</dd>
         </dl>
+      )}
+      {side === "sell" && current && (
+        <p className="muted small">The first sell of a token asks your wallet for two approvals, then the sell.</p>
       )}
       {overBalance && <p className="note bad">Amount is more than your balance.</p>}
 

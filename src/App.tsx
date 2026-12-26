@@ -28,7 +28,7 @@ export const NAV: { page: Page; label: string; blurb: string }[] = [
   { page: "tokenize", label: "Tokenize X", blurb: "Turn any X profile into a token." },
   { page: "explore", label: "Explore", blurb: "Every agent launched with KIPS." },
   { page: "terminal", label: "Terminal", blurb: "Buy and sell agent tokens by chat." },
-  { page: "network", label: "Network", blurb: "Live Robinhood Chain stats and contracts." },
+  { page: "network", label: "Network", blurb: "Live Base stats and contracts." },
   { page: "mcp", label: "MCP", blurb: "Use KIPS from Claude, Cursor and other AI agents." },
 ];
 
@@ -140,7 +140,7 @@ export function App() {
               <KipsMark />
               <span>KIPS</span>
             </a>
-            <span className="muted">© 2026 KIPS // built on Robinhood Chain</span>
+            <span className="muted">© 2026 KIPS // built on Base</span>
             <span className="muted small">Agent tokens are high risk. Nothing here is financial advice.</span>
           </div>
         </footer>

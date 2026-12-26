@@ -7,11 +7,11 @@ import { ShareButtons } from "../components/Share";
 import { validateLaunchForm } from "../lib/kips/agent";
 import { parseIntent, parseQuick } from "../lib/kips/intent";
 import { hashParams, launchPrefill } from "../lib/kips/prefill";
-import { STEPS, answerStep, initialBuyWei, taxBps, toLaunchForm, type Answers } from "../lib/kips/wizard";
-import { errMsg, fmt, shortAddr } from "../lib/format";
+import { STEPS, answerStep, burnShareBps, initialBuyWei, taxBps, toLaunchForm, type Answers } from "../lib/kips/wizard";
+import { errMsg, fmt, launchFeeText, shortAddr } from "../lib/format";
 import { useChainStats } from "../lib/chainStats";
-import { readLaunchEnv, type LaunchEnv } from "../lib/pons/read";
-import { prepareLaunch, waitForLaunch, type PreparedLaunch } from "../lib/pons/write";
+import type { LaunchEnv } from "../lib/chain/read";
+import { prepareLaunch, waitForLaunch, type PreparedLaunch } from "../lib/chain/write";
 import { useWallet } from "../lib/wallet";
 
 const SLIPPAGE_BPS = 500n;
@@ -34,7 +34,7 @@ type Phase = "collect" | "busy" | "done";
 
 // One click fills a whole agent.
 const EXAMPLES = [
-  "Atlas $ATLAS Finds momentum on Robinhood Chain and trades it",
+  "Atlas $ATLAS Finds momentum on Base and trades it",
   "Scout $SCOUT Watches new launches and posts alerts",
   "Echo $ECHO Turns your posts into replies",
 ];
@@ -58,17 +58,15 @@ const LABELS: Partial<Record<keyof Answers, string>> = {
   twitter: "x",
   telegram: "telegram",
   wallet: "fee wallet",
-  tax: "creator fee",
-  buyback: "buyback",
+  tax: "trading tax",
+  burn: "burned share",
   buy: "initial buy",
 };
 /** Extra fields people can still set by typing key: value; shown on the card once set. */
-const EXTRAS: (keyof Answers)[] = ["twitter", "website", "telegram", "buy", "tax", "wallet", "category", "endpoint"];
+const EXTRAS: (keyof Answers)[] = ["twitter", "website", "telegram", "buy", "tax", "burn", "wallet", "category", "endpoint"];
 
-function blockedReason(env: LaunchEnv, hasAccount: boolean): string | null {
+function blockedReason(env: LaunchEnv): string | null {
   if (!env.launchEnabled) return "Launches are currently paused by the protocol.";
-  if (env.configs.length === 0) return "The protocol has no open launch configuration.";
-  if (hasAccount && env.canLaunch === false) return "Launching is not open to this wallet yet.";
   return null;
 }
 
@@ -121,21 +119,14 @@ export function Agent() {
     say("kips", "Hi, I'm KIPS. Let's launch your agent's token. What's your agent called?\nOr say it all at once: Atlas $ATLAS Trades momentum for you");
   }, [say]);
 
-  // Per-wallet launch permissions; the shared copy covers the wallet-less case.
-  useEffect(() => {
-    if (!account) return setEnv(sharedEnv);
-    let live = true;
-    readLaunchEnv(account).then((e) => live && setEnv(e), () => live && setEnv(sharedEnv));
-    return () => {
-      live = false;
-    };
-  }, [account, sharedEnv]);
+  // Launch settings are the same for every wallet on Base.
+  useEffect(() => setEnv(sharedEnv), [sharedEnv]);
 
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight, behavior: "smooth" });
   }, [msgs]);
 
-  const ctx = () => ({ maxTaxBps: env?.maxCreatorTaxBps ?? null });
+  const ctx = () => ({ minTaxBps: env?.minTaxBps ?? null, maxTaxBps: env?.maxTaxBps ?? null });
 
   function nextQuestion(a: Partial<Answers>, wasReady = false, changed: (keyof Answers)[] = []) {
     const next = nextToAsk(a);
@@ -174,8 +165,8 @@ export function Agent() {
       say("kips", "Connect a wallet first, then press Launch token again.", "err");
       return void connect().catch(() => undefined);
     }
-    if (!e) return say("kips", "Still reading Robinhood Chain. Try again in a moment.", "err");
-    const reason = blockedReason(e, true);
+    if (!e) return say("kips", "Still reading Base. Try again in a moment.", "err");
+    const reason = blockedReason(e);
     if (reason) return say("kips", reason, "err");
     const miss = missingRequired(answersRef.current);
     if (miss.length) return say("kips", `I still need the ${miss.map((k) => LABELS[k]).join(" and ")}.`, "err");
@@ -185,17 +176,15 @@ export function Agent() {
     if (problems.length) return problems.forEach((p) => say("kips", p, "err"));
 
     setPhase("busy");
-    say("kips", "Checking the launch on Robinhood Chain…", "dim");
+    say("kips", "Checking the launch on Base…", "dim");
     let p: PreparedLaunch;
     try {
       p = await prepareLaunch({
         form,
         account,
         creatorFeeRecipient: (a.wallet || account) as Address,
-        creatorTaxBps: taxBps(a),
-        buybackEnabled: a.buyback === "yes",
-        launchConfigId: e.configs[0].id,
-        launchFee: e.launchFee,
+        taxBps: taxBps(a),
+        burnShareBps: burnShareBps(a),
         initialBuy: initialBuyWei(a),
         slippageBps: SLIPPAGE_BPS,
       });
@@ -207,7 +196,7 @@ export function Agent() {
     say("kips", `Looks good. Approve in your wallet: you pay ${fmt(p.value)} ETH${got}, plus gas.`, "dim");
     try {
       const hash = await p.send(await getClient());
-      say("kips", `Sent ${shortAddr(hash)}. Waiting for Robinhood Chain to confirm…`, "dim");
+      say("kips", `Sent ${shortAddr(hash)}. Waiting for Base to confirm…`, "dim");
       const token = await waitForLaunch(hash);
       setLaunched(token);
       setPhase("done");
@@ -355,7 +344,7 @@ export function Agent() {
         <Label n="03">Launch</Label>
         <h1>Launch in one message.</h1>
         <p className="muted">
-          Type your agent's name and ticker. KIPS checks the launch on Robinhood Chain and you approve it in your
+          Type your agent's name and ticker. KIPS checks the launch on Base and you approve it in your
           wallet.
         </p>
         <ol className="lab-steps">
@@ -506,7 +495,7 @@ export function Agent() {
               {extras.map((k) => (
                 <div key={k}>
                   <dt className="muted">{LABELS[k]}</dt>
-                  <dd className="ellipsis">{k === "tax" ? `${answers[k]}%` : k === "buy" ? `${answers[k]} ETH` : answers[k]}</dd>
+                  <dd className="ellipsis">{k === "tax" ? `${answers[k]}% buy & sell` : k === "burn" ? `${answers[k]}% of tax` : k === "buy" ? `${answers[k]} ETH` : answers[k]}</dd>
                 </div>
               ))}
             </dl>
@@ -531,7 +520,7 @@ export function Agent() {
                 {phase === "busy" ? "Launching…" : !account ? "Connect wallet" : ready ? "Launch token" : "Add a name and ticker"}
               </button>
             )}
-            {env && <p className="muted small">Launch fee {fmt(env.launchFee)} ETH + gas</p>}
+            {env && <p className="muted small">{launchFeeText(env.launchFee)}</p>}
           </div>
         </div>
       </aside>

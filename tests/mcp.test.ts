@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { POST, GET, TOOLS, appLink, handle, parseHandle, quoteBuy as mcpBuy, quoteSell as mcpSell } from "../api/mcp";
-import { quoteBuy, quoteSell } from "../src/lib/pons/quote";
+import { POST, GET, TOOLS, appLink, handle, parseHandle, poolKeyFor as mcpPoolKey, priceFromSqrt as mcpPrice } from "../api/mcp";
+import { poolKeyFor, priceFromSqrt } from "../src/lib/chain/read";
 import { hashParams, launchPrefill } from "../src/lib/kips/prefill";
 import { parseTrade } from "../src/lib/kips/trade-intent";
 
@@ -45,12 +45,12 @@ describe("prepare tools", () => {
   it("builds a launch link the launch form reads back", async () => {
     const r = await handle({
       jsonrpc: "2.0", id: 7, method: "tools/call",
-      params: { name: "prepare_launch", arguments: { name: "Atlas & Co", ticker: "$atlas", description: "Trades momentum", x: "@atlas", initial_buy_eth: "0.01", creator_fee_pct: 2 } },
+      params: { name: "prepare_launch", arguments: { name: "Atlas & Co", ticker: "$atlas", description: "Trades momentum", x: "@atlas", initial_buy_eth: "0.01", tax_pct: 2, burn_pct: 25 } },
     });
     const link = (r?.result as { structuredContent: { link: string } }).structuredContent.link;
     expect(link.startsWith("https://www.trykips.app/#/agent?")).toBe(true);
     expect(launchPrefill(hashParams(link.slice(link.indexOf("#"))))).toEqual({
-      name: "Atlas & Co", symbol: "ATLAS", about: "Trades momentum", twitter: "https://x.com/atlas", buy: "0.01", tax: "2",
+      name: "Atlas & Co", symbol: "ATLAS", about: "Trades momentum", twitter: "https://x.com/atlas", buy: "0.01", tax: "2", burn: "25",
     });
   });
   it("writes trade commands the Terminal understands", () => {
@@ -69,25 +69,21 @@ describe("prepare tools", () => {
   });
 });
 
-describe("curve math mirror", () => {
-  const r = { quoteReserve: 1_800_000_000_000_000_000n, tokenReserve: 760_000_000n * 10n ** 18n };
-  const sellable = 500_000_000n * 10n ** 18n;
-  it("quotes buys exactly like the app", () => {
-    for (const [eth, snipe] of [[10n ** 16n, 0n], [10n ** 17n, 300n], [5n * 10n ** 18n, 0n], [123n, 0n]] as const) {
-      let app: unknown, mcp: unknown;
-      try { app = quoteBuy(r, sellable, eth, 100n, 199n, snipe); } catch { app = "error"; }
-      try { mcp = mcpBuy(r, sellable, eth, 100n, 199n, snipe); } catch { mcp = "error"; }
-      if (app === "error") expect(mcp).toBe("error");
-      else expect(mcp).toMatchObject({
-        tokensOut: (app as { tokensOut: bigint }).tokensOut,
-        spent: (app as { spent: bigint }).spent,
-        refund: (app as { refund: bigint }).refund,
-      });
+describe("chain logic matches the site", () => {
+  const TOKEN = "0x0fc67Ea8854b23c4D40854E1455eF8871aeeCccc";
+  const ETH = "0x0000000000000000000000000000000000000000";
+  const POOL_ID = "0x693c136bfe0663be18cf882daab305a2efe584258fe1bac2a9dc8a77ad9cbbd0";
+  it("rebuilds the same pool key", () => {
+    expect(mcpPoolKey(TOKEN, ETH, POOL_ID, [200])).toEqual(poolKeyFor(TOKEN, ETH, POOL_ID, [200]));
+  });
+  it("prices tokens the same way", () => {
+    for (const sqrt of [1n << 96n, 79228162514264337593543950336n * 3n, 1771845812700903892492222464n]) {
+      expect(mcpPrice(sqrt, false)).toBe(priceFromSqrt(sqrt, false));
+      expect(mcpPrice(sqrt, true)).toBe(priceFromSqrt(sqrt, true));
     }
   });
-  it("quotes sells exactly like the app", () => {
-    for (const t of [10n ** 24n, 10n ** 20n]) {
-      expect(mcpSell(r, t, 100n, 199n).quoteOut).toBe(quoteSell(r, t, 100n, 199n).quoteOut);
-    }
+  it("rejects a tax outside Clanker's bounds", async () => {
+    const r = await handle({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "prepare_launch", arguments: { name: "A", ticker: "A", tax_pct: 15 } } });
+    expect(r?.result).toMatchObject({ isError: true });
   });
 });

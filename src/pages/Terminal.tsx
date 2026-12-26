@@ -7,36 +7,31 @@ import { OFFICIAL_TOKEN, isOfficial } from "../lib/kips/official";
 import { isHidden } from "../lib/kips/hidden";
 import { parseTrade, type TradeIntent } from "../lib/kips/trade-intent";
 import { errMsg, fmt, parseAmount, pct, shortAddr } from "../lib/format";
-import { NATIVE_QUOTE, publicClient } from "../lib/pons/chain";
-import { graduationProgressBps, minTokensOutForBuy, minWithSlippage, quoteBuy, quoteSell } from "../lib/pons/quote";
-import { readBalances, readCurveState, readLaunched, readTokenMeta, scanAgents } from "../lib/pons/read";
-import { buy, sell } from "../lib/pons/write";
+import { NATIVE, publicClient } from "../lib/chain/chain";
+import { minWithSlippage, quoteBuy, quoteSell } from "../lib/chain/quote";
+import { readBalances, readPool, readPoolState, readTokenMeta, scanAgents, type PoolInfo } from "../lib/chain/read";
+import { buy, sell } from "../lib/chain/write";
 import { useWallet } from "../lib/wallet";
 
-const WAD = 10n ** 18n;
 /** Keep a little ETH back for gas when someone buys with their whole balance. */
 const GAS_RESERVE = 2n * 10n ** 14n;
 
 interface TokenRef {
   token: Address;
-  curve: Address;
+  /** Read when the token is first traded or priced. */
+  pool: PoolInfo | null;
   symbol: string;
   name: string;
-  native: boolean;
-  open: boolean;
   official: boolean;
 }
 
 interface Order {
   side: "buy" | "sell";
-  ref: TokenRef;
+  ref: TokenRef & { pool: PoolInfo };
   amountIn: bigint;
   expectedOut: bigint;
   minOut: bigint;
-  fee: bigint;
-  tax: bigint;
-  snipeTax: bigint;
-  refund: bigint;
+  taxBps: number;
 }
 
 type Tone = "plain" | "ok" | "err" | "dim";
@@ -47,19 +42,19 @@ interface Msg {
   href?: string;
 }
 
-const EXAMPLES = ["swap 0.01 eth to kips", "buy kips with 0.05 eth", "sell 50% kips", "price kips", "balance"];
+const EXAMPLES = ["swap 0.01 eth to atlas", "buy atlas with 0.05 eth", "sell 50% atlas", "price atlas", "balance"];
 
 const HELP = [
-  "swap 0.1 eth to kips     buy with ETH",
-  "buy kips with 0.1 eth    same thing",
-  "sell 50% kips            sell a share of your bag",
-  "swap 1000 kips to eth    sell an exact amount",
-  "sell all kips            sell everything",
-  "price kips               price, market cap, curve progress",
-  "balance [kips]           your ETH and token balances",
+  "swap 0.1 eth to atlas    buy with ETH",
+  "buy atlas with 0.1 eth   same thing",
+  "sell 50% atlas           sell a share of your bag",
+  "swap 1000 atlas to eth   sell an exact amount",
+  "sell all atlas           sell everything",
+  "price atlas              price, market cap, taxes",
+  "balance [atlas]          your ETH and token balances",
   "slippage 3%              set max slippage (now {S})",
   "confirm / cancel         execute or drop the quoted order",
-  "Tokens: a ticker ($KIPS, any KIPS agent) or a 0x contract address.",
+  "Tokens: the ticker of a KIPS agent, or any Clanker token's 0x address on Base.",
 ].join("\n");
 
 export function Terminal() {
@@ -86,16 +81,14 @@ export function Terminal() {
     log.current?.scrollTo({ top: log.current.scrollHeight, behavior: "smooth" });
   }, [msgs]);
 
-  async function refFor(token: Address): Promise<TokenRef | null> {
-    const [launched, meta] = await Promise.all([readLaunched(token), readTokenMeta(token).catch(() => null)]);
-    if (!launched) return null;
+  async function refFor(token: Address): Promise<(TokenRef & { pool: PoolInfo }) | null> {
+    const [pool, meta] = await Promise.all([readPool(token), readTokenMeta(token).catch(() => null)]);
+    if (!pool) return null;
     return {
-      token: launched.token,
-      curve: launched.curve,
+      token,
+      pool,
       symbol: meta?.symbol ?? "TOKEN",
       name: meta?.name ?? shortAddr(token),
-      native: launched.pairToken === NATIVE_QUOTE,
-      open: launched.phase === 0,
       official: isOfficial(token),
     };
   }
@@ -106,28 +99,26 @@ export function Terminal() {
     greeted.current = true;
     say(
       "kips",
-      "This is the KIPS terminal. Trade any KIPS agent token on Robinhood Chain by chat, e.g. swap 0.01 eth to kips. Every order is quoted and simulated before your wallet is asked to sign. Type help for all commands.",
+      "This is the KIPS terminal. Trade KIPS agent tokens on Base by chat, e.g. swap 0.01 eth to atlas. Every order is quoted from its Uniswap v4 pool and simulated before your wallet is asked to sign. Type help for all commands.",
     );
     scanning.current = (async () => {
-      const off = await refFor(OFFICIAL_TOKEN).catch(() => null);
+      const off = OFFICIAL_TOKEN ? await refFor(OFFICIAL_TOKEN).catch(() => null) : null;
       if (off) registry.current.set(off.symbol.toUpperCase(), off);
       const head = await publicClient.getBlockNumber();
       await scanAgents(head, {
         onFound: (a) => {
           const sym = a.meta.symbol.toUpperCase();
           if (isHidden(a.meta.token) || registry.current.has(sym)) return; // the official token wins its ticker
-          registry.current.set(sym, {
-            token: a.meta.token, curve: a.curve, symbol: a.meta.symbol, name: a.meta.name, native: true, open: true, official: false,
-          });
+          registry.current.set(sym, { token: a.meta.token, pool: null, symbol: a.meta.symbol, name: a.meta.name, official: false });
         },
       });
     })().catch(() => {});
   }, [say]);
 
-  async function resolve(ref: string): Promise<TokenRef | null> {
+  async function resolve(ref: string): Promise<(TokenRef & { pool: PoolInfo }) | null> {
     if (isAddress(ref)) {
       const r = await refFor(getAddress(ref));
-      if (!r) say("kips", `${shortAddr(ref)} is not a token launched on the protocol.`, "err");
+      if (!r) say("kips", `${shortAddr(ref)} is not a Clanker token on Base.`, "err");
       return r;
     }
     let hit = registry.current.get(ref.toUpperCase());
@@ -140,17 +131,15 @@ export function Terminal() {
       say("kips", `No KIPS token with the ticker $${ref}. Use the contract address instead (swap 0.1 eth to 0x…).`, "err");
       return null;
     }
-    // Phase can change after the registry was built, so check it fresh.
-    return (await refFor(hit.token)) ?? hit;
+    if (hit.pool) return { ...hit, pool: hit.pool };
+    const fresh = await refFor(hit.token);
+    if (fresh) registry.current.set(ref.toUpperCase(), fresh);
+    return fresh;
   }
 
-  function tradable(r: TokenRef): boolean {
-    if (!r.native) {
+  function tradable(r: TokenRef & { pool: PoolInfo }): boolean {
+    if (r.pool.quote !== NATIVE) {
       say("kips", `$${r.symbol} is paired with a token other than ETH. The terminal trades ETH pairs only.`, "err");
-      return false;
-    }
-    if (!r.open) {
-      say("kips", `$${r.symbol} has graduated to its Uniswap v4 pool. The terminal trades on the bonding curve only for now.`, "err");
       return false;
     }
     return true;
@@ -164,27 +153,21 @@ export function Terminal() {
     }
     const r = await resolve(intent.token);
     if (!r || !tradable(r)) return;
-    const [curve, bal] = await Promise.all([readCurveState(r.curve, account), readBalances(r.token, account)]);
-    if (curve.graduated || curve.readyToGraduate) return say("kips", `$${r.symbol}'s curve is sold out and graduating. Try again shortly.`, "err");
+    const bal = await readBalances(r.token, account);
 
     if (intent.kind === "buy") {
       const eth = parseAmount(intent.eth);
       if (eth === null) return say("kips", "That ETH amount doesn't look right.", "err");
       if (eth + GAS_RESERVE > bal.eth) return say("kips", `Not enough ETH: you have ${fmt(bal.eth)} ETH (keep a little for gas).`, "err");
-      const q = quoteBuy(curve, curve.sellable, eth, curve.feeBps, curve.creatorTaxBps, curve.snipeTaxBps);
-      const o: Order = {
-        side: "buy", ref: r, amountIn: eth, expectedOut: q.tokensOut, minOut: minTokensOutForBuy(eth, q, slippageBps),
-        fee: q.fee, tax: q.tax, snipeTax: q.snipeTax, refund: q.refund,
-      };
+      const q = await quoteBuy(r.pool, eth);
+      const o: Order = { side: "buy", ref: r, amountIn: eth, expectedOut: q.amountOut, minOut: minWithSlippage(q.amountOut, slippageBps), taxBps: r.pool.buyTaxBps };
       setOrder(o);
       say("kips", [
         `Quote: buy $${r.symbol}${r.official ? " (official)" : ""}`,
         `you pay      ${fmt(eth)} ETH`,
-        `you get      ~${fmt(q.tokensOut)} ${r.symbol}`,
+        `you get      ~${fmt(q.amountOut)} ${r.symbol}`,
         `min out      ${fmt(o.minOut)} ${r.symbol} (${pct(slippageBps)} slippage)`,
-        `fees         ${fmt(q.fee + q.tax, 6)} ETH (protocol ${pct(curve.feeBps)} + creator ${pct(curve.creatorTaxBps)})`,
-        ...(q.snipeTax > 0n ? [`launch tax   ${fmt(q.snipeTax, 6)} ETH (${pct(q.snipeTaxBps)}, fades shortly after launch)`] : []),
-        ...(q.refund > 0n ? [`refund       ${fmt(q.refund)} ETH (the curve sells out)`] : []),
+        `tax          ${pct(r.pool.buyTaxBps)}, already in the quote`,
         "",
         "Type confirm to sign, or cancel.",
       ].join("\n"), "ok");
@@ -198,34 +181,31 @@ export function Terminal() {
       : parseAmount(a.amount);
     if (tokensIn === null || tokensIn <= 0n) return say("kips", bal.tokens === 0n ? `You don't hold any $${r.symbol}.` : "That amount doesn't look right.", "err");
     if (tokensIn > bal.tokens) return say("kips", `You only hold ${fmt(bal.tokens)} ${r.symbol}.`, "err");
-    const q = quoteSell(curve, tokensIn, curve.feeBps, curve.creatorTaxBps);
-    const o: Order = {
-      side: "sell", ref: r, amountIn: tokensIn, expectedOut: q.quoteOut, minOut: minWithSlippage(q.quoteOut, slippageBps),
-      fee: q.fee, tax: q.tax, snipeTax: 0n, refund: 0n,
-    };
+    const q = await quoteSell(r.pool, tokensIn);
+    const o: Order = { side: "sell", ref: r, amountIn: tokensIn, expectedOut: q.amountOut, minOut: minWithSlippage(q.amountOut, slippageBps), taxBps: r.pool.sellTaxBps };
     setOrder(o);
     say("kips", [
       `Quote: sell $${r.symbol}${r.official ? " (official)" : ""}`,
       `you sell     ${fmt(tokensIn)} ${r.symbol}`,
-      `you get      ~${fmt(q.quoteOut, 6)} ETH`,
+      `you get      ~${fmt(q.amountOut, 6)} ETH`,
       `min out      ${fmt(o.minOut, 6)} ETH (${pct(slippageBps)} slippage)`,
-      `fees         ${fmt(q.fee + q.tax, 6)} ETH`,
+      `tax          ${pct(r.pool.sellTaxBps)}, already in the quote`,
       "",
-      "Type confirm to sign, or cancel. Selling may ask for an approval first.",
+      "Type confirm to sign, or cancel. A first sell asks for two approvals before the trade.",
     ].join("\n"), "ok");
   }
 
   async function execute() {
     const o = orderRef.current;
-    if (!o) return say("kips", "There's no order to confirm. Ask for a quote first, e.g. swap 0.01 eth to kips.", "dim");
+    if (!o) return say("kips", "There's no order to confirm. Ask for a quote first, e.g. swap 0.01 eth to atlas.", "dim");
     if (!account) return say("kips", "Connect a wallet first.", "err");
-    say("kips", "Simulating on Robinhood Chain, then confirm in your wallet…", "dim");
+    say("kips", "Simulating on Base, then confirm in your wallet…", "dim");
     try {
       const wallet = await getClient();
       const hash =
         o.side === "buy"
-          ? await buy(wallet, account, o.ref.curve, o.amountIn, o.minOut)
-          : await sell(wallet, account, o.ref.token, o.ref.curve, o.amountIn, o.minOut);
+          ? await buy(wallet, account, o.ref.pool, o.amountIn, o.minOut)
+          : await sell(wallet, account, o.ref.pool, o.amountIn, o.minOut);
       setOrder(null);
       const bal = await readBalances(o.ref.token, account);
       say("kips", `Done. ${o.side === "buy" ? "Bought" : "Sold"} $${o.ref.symbol} (tx ${shortAddr(hash)}).\nYou now hold ${fmt(bal.tokens)} ${o.ref.symbol} and ${fmt(bal.eth)} ETH.`, "ok");
@@ -239,19 +219,13 @@ export function Terminal() {
   async function price(token: string) {
     const r = await resolve(token);
     if (!r) return;
-    const [curve, supply] = await Promise.all([
-      readCurveState(r.curve, account),
-      readBalances(r.token, account ?? "0x000000000000000000000000000000000000dEaD").then((b) => b.supply),
-    ]);
-    const launched = await readLaunched(r.token);
-    const p = curve.tokenReserve > 0n ? (curve.quoteReserve * WAD) / curve.tokenReserve : 0n;
-    const progress = launched ? graduationProgressBps(curve.realQuoteReserve, launched.graduationThreshold) : 0;
+    const st = await readPoolState(r.pool);
     say("kips", [
       `$${r.symbol} · ${r.name}${r.official ? " (official)" : ""}`,
-      `price        ${fmt(p, 6)} ETH`,
-      `market cap   ${fmt((p * supply) / WAD)} ETH`,
-      `raised       ${fmt(curve.realQuoteReserve)} / ${launched ? fmt(launched.graduationThreshold) : "?"} ETH (${pct(progress)})`,
-      `status       ${r.open && !curve.graduated ? "bonding curve" : "graduated"}`,
+      `price        ${fmt(st.priceWei, 6)} ETH`,
+      `market cap   ${fmt(st.marketCap)} ETH`,
+      `tax          ${pct(st.buyTaxBps)} buy · ${pct(st.sellTaxBps)} sell`,
+      `pool         Uniswap v4 on Base`,
       `contract     ${r.token}`,
     ].join("\n"));
   }
@@ -259,7 +233,7 @@ export function Terminal() {
   async function balance(token: string | null) {
     if (!account) return say("kips", "Connect a wallet first.", "err");
     const eth = await publicClient.getBalance({ address: account });
-    if (!token) return say("kips", `${shortAddr(account)} holds ${fmt(eth)} ETH. Ask balance kips for a token.`);
+    if (!token) return say("kips", `${shortAddr(account)} holds ${fmt(eth)} ETH. Ask balance atlas for a token.`);
     const r = await resolve(token);
     if (!r) return;
     const b = await readBalances(r.token, account);
@@ -286,7 +260,7 @@ export function Terminal() {
       return say("kips", `Max slippage set to ${pct(bps)}. It applies to the next quote.`, "ok");
     }
     const intent = parseTrade(text);
-    if (!intent) return say("kips", "I didn't catch that. Try swap 0.01 eth to kips, sell 50% kips, or type help.", "dim");
+    if (!intent) return say("kips", "I didn't catch that. Try swap 0.01 eth to atlas, sell 50% atlas, or type help.", "dim");
     setOrder(null); // a new request replaces any pending quote
     if (intent.kind === "price") return price(intent.token);
     if (intent.kind === "balance") return balance(intent.token);
@@ -311,7 +285,7 @@ export function Terminal() {
         <Label n="06">Terminal</Label>
         <h1>Trade by chat.</h1>
         <p className="muted">
-          Buy and sell KIPS agent tokens on Robinhood Chain with one line. Every order is quoted from the live curve and
+          Buy and sell KIPS agent tokens on Base with one line. Every order is quoted from its Uniswap v4 pool and
           simulated before your wallet signs.
         </p>
         <p className="lab-h">// try one</p>
@@ -323,8 +297,8 @@ export function Terminal() {
           ))}
         </div>
         <p className="muted small">
-          Commands: <b>confirm</b>, <b>cancel</b>, <b>slippage 3%</b>, <b>help</b>. Trades run on the bonding curve;
-          graduated tokens trade in their Uniswap v4 pool.
+          Commands: <b>confirm</b>, <b>cancel</b>, <b>slippage 3%</b>, <b>help</b>. Trades go through Uniswap v4; the
+          token's tax is already in every quote.
         </p>
       </aside>
 
@@ -350,7 +324,7 @@ export function Terminal() {
             ref={field}
             rows={1}
             value={input}
-            placeholder="swap 0.01 eth to kips…"
+            placeholder="swap 0.01 eth to atlas…"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -387,7 +361,8 @@ export function Terminal() {
                   [order.side === "buy" ? "receive_tokens" : "receive_eth"]: `~${fmt(order.expectedOut, 6)}`,
                   min_out: fmt(order.minOut, 6),
                   slippage: pct(slippageBps),
-                  network: "Robinhood Chain",
+                  tax: pct(order.taxBps),
+                  network: "Base",
                 },
                 null,
                 2,

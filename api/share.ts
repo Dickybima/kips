@@ -8,15 +8,14 @@ import { createPublicClient, http, isAddress, parseAbi, type Address } from "vie
 
 declare const process: { env: Record<string, string | undefined> };
 
-const RPC = "https://rpc.mainnet.chain.robinhood.com";
+const RPC = process.env.VITE_RPC_URL || "https://base-rpc.publicnode.com";
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
 const KIPS_TAG = "[kips:1]";
 const client = createPublicClient({ transport: http(RPC, { batch: true, retryCount: 2 }) });
 const tokenAbi = parseAbi([
-  "struct Socials { string twitter; string telegram; string discord; string website; string farcaster; }",
   "function name() view returns (string)",
   "function symbol() view returns (string)",
-  "function getTokenInfo() view returns (address tokenDeployer, string tokenLogo, string tokenDescription, Socials tokenSocials)",
+  "function extraMetadata(string metadataKey) view returns (string metadataValue)",
 ]);
 
 /** Escapes text for HTML text and double-quoted attributes. */
@@ -33,7 +32,7 @@ export function sharePage(token: Address, name: string, symbol: string, about: s
   const page = `${SITE}/#/agent/${token}`;
   const image = `${SITE}/api/og?token=${token}`;
   const title = `${oneLine(name, 60)} ($${oneLine(symbol, 16)}) on KIPS`;
-  const description = oneLine(about, 200) || `Trade $${oneLine(symbol, 16)} on Robinhood Chain with KIPS.`;
+  const description = oneLine(about, 200) || `Trade $${oneLine(symbol, 16)} on Base with KIPS.`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -72,12 +71,19 @@ export async function GET(request: Request): Promise<Response> {
   let name = "", symbol = "", about = "";
   try {
     const t = { address: raw, abi: tokenAbi } as const;
-    const [n, s, info] = await Promise.all([
+    const [n, s, metadata] = await Promise.all([
       client.readContract({ ...t, functionName: "name" }),
       client.readContract({ ...t, functionName: "symbol" }),
-      client.readContract({ ...t, functionName: "getTokenInfo" }),
+      client.readContract({ ...t, functionName: "extraMetadata", args: ["metadata"] }).catch(() => ""),
     ]);
-    const description = info[2];
+    // Clanker keeps the description in the "metadata" JSON.
+    let description = "";
+    try {
+      const m = JSON.parse(metadata) as { description?: unknown };
+      if (typeof m.description === "string") description = m.description;
+    } catch {
+      // no description
+    }
     const at = description.lastIndexOf(KIPS_TAG);
     [name, symbol, about] = [n, s, at === -1 ? description : description.slice(0, at)];
   } catch {

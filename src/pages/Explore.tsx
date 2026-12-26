@@ -5,13 +5,11 @@ import { BurnLine } from "../components/Burn";
 import { safeUrl } from "../lib/kips/agent";
 import { OFFICIAL_TOKEN, isOfficial } from "../lib/kips/official";
 import { errMsg, fmt, pct, shortAddr } from "../lib/format";
-import { publicClient } from "../lib/pons/chain";
-import { graduationProgressBps } from "../lib/pons/quote";
-import { readCardStats, readLaunched, readTokenMeta, scanAgents, type CardStats, type TokenMeta } from "../lib/pons/read";
+import { publicClient } from "../lib/chain/chain";
+import { readCardStats, readTokenMeta, scanAgents, type CardStats, type TokenMeta } from "../lib/chain/read";
 
 interface Item {
   meta: TokenMeta;
-  curve: `0x${string}`;
   block: bigint;
   stats: CardStats | null;
 }
@@ -41,13 +39,13 @@ export function Explore({ preview = false }: { preview?: boolean }) {
   const newestScanned = useRef<bigint | null>(null);
   const checkedBefore = useRef(0);
 
-  // Only tokens launched through KIPS are listed: launches since KIPS went live
-  // whose on-chain description carries a KIPS agent profile.
-  // Each agent appears as soon as it is found; progress and fees fill in after.
-  const addAgent = useCallback((a: { meta: TokenMeta; curve: `0x${string}`; block: bigint }) => {
+  // Only tokens launched through KIPS are listed: Clanker launches on Base
+  // since KIPS moved there whose context names KIPS.
+  // Each agent appears as soon as it is found; market cap and taxes fill in after.
+  const addAgent = useCallback((a: { meta: TokenMeta; block: bigint }) => {
     if (isOfficial(a.meta.token)) return; // shown in its own section
-    setItems((prev) => (prev.some((p) => p.meta.token === a.meta.token) ? prev : [...prev, { ...a, stats: null }]));
-    readCardStats(a.meta.token, a.curve).then(
+    setItems((prev) => (prev.some((p) => p.meta.token === a.meta.token) ? prev : [...prev, { meta: a.meta, block: a.block, stats: null }]));
+    readCardStats(a.meta.token).then(
       (stats) => setItems((prev) => prev.map((p) => (p.meta.token === a.meta.token ? { ...p, stats } : p))),
       () => {},
     );
@@ -60,12 +58,13 @@ export function Explore({ preview = false }: { preview?: boolean }) {
       const to = from ?? (await publicClient.getBlockNumber());
       if (from === undefined) newestScanned.current = to;
       const base = checkedBefore.current;
-      const { next, checked: n } = await scanAgents(to, {
+      const { checked: n } = await scanAgents(to, {
         onProgress: (c) => setChecked(base + c),
         onFound: addAgent,
       });
       checkedBefore.current = base + n;
-      setCursor(next);
+      // Every launch since KIPS moved to Base is read in one pass.
+      setCursor(null);
     } catch (e) {
       setError(errMsg(e));
     } finally {
@@ -78,13 +77,15 @@ export function Explore({ preview = false }: { preview?: boolean }) {
     started.current = true;
     void load(undefined);
     // The official token is read directly; it does not need the scan.
-    (async () => {
-      const [meta, launched] = await Promise.all([readTokenMeta(OFFICIAL_TOKEN), readLaunched(OFFICIAL_TOKEN)]);
-      if (!launched) return;
-      setOfficial({ meta, curve: launched.curve, block: 0n, stats: null });
-      const stats = await readCardStats(OFFICIAL_TOKEN, launched.curve);
-      setOfficial((o) => (o ? { ...o, stats } : o));
-    })().catch(() => {});
+    const official = OFFICIAL_TOKEN;
+    if (official) {
+      (async () => {
+        const meta = await readTokenMeta(official);
+        setOfficial({ meta, block: 0n, stats: null });
+        const stats = await readCardStats(official);
+        setOfficial((o) => (o ? { ...o, stats } : o));
+      })().catch(() => {});
+    }
   }, [load]);
 
   // Pick up agents launched while the page is open, without a reload.
@@ -147,7 +148,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         </div>
       ) : (
         <PageHead n="04" label="Explore" title="Every agent launched with KIPS.">
-          Only tokens created through KIPS appear here, straight from Robinhood Chain, the moment they go live.
+          Only tokens created through KIPS appear here, straight from Base, the moment they go live.
         </PageHead>
       )}
 
@@ -199,7 +200,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         </div>
       )}
 
-      {error && <p className="note bad">Could not read launches from Robinhood Chain: {error}</p>}
+      {error && <p className="note bad">Could not read launches from Base: {error}</p>}
 
       {cards.length > 0 && (
         <div className="card-grid">
@@ -252,7 +253,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         ) : null}
       </div>
       )}
-      {!preview && <p className="center muted small">// every token launched through KIPS on Robinhood Chain</p>}
+      {!preview && <p className="center muted small">// every token launched through KIPS on Base</p>}
     </section>
   );
 }
@@ -266,7 +267,6 @@ export function Logo({ url, symbol }: { url: string; symbol: string }) {
 
 function TokenCard({ item, official = false }: { item: Item; official?: boolean }) {
   const { meta, stats } = item;
-  const progress = stats ? graduationProgressBps(stats.raised, stats.graduationThreshold) : null;
   const x = safeUrl(meta.socials.twitter);
   const web = safeUrl(meta.socials.website);
   return (
@@ -288,13 +288,10 @@ function TokenCard({ item, official = false }: { item: Item; official?: boolean 
       {meta.about && <p className="muted small clamp">{meta.about}</p>}
       <div className="leaders">
         <Leader k="contract">{shortAddr(meta.token)}</Leader>
-        <Leader k="raised">{stats ? `${fmt(stats.raised)} / ${fmt(stats.graduationThreshold)} ETH` : "…"}</Leader>
-        <Leader k="progress">{stats ? (stats.graduated ? "graduated" : pct(progress ?? 0)) : "…"}</Leader>
-        <Leader k="creator fee">{stats ? pct(stats.creatorTaxBps) : "…"}</Leader>
-        <Leader k="network">Robinhood Chain</Leader>
-      </div>
-      <div className="meter thin">
-        <div style={{ width: `${(progress ?? 0) / 100}%` }} />
+        <Leader k="market cap">{stats ? `${fmt(stats.marketCap)} ETH` : "…"}</Leader>
+        <Leader k="tax">{stats ? `${pct(stats.buyTaxBps)} buy · ${pct(stats.sellTaxBps)} sell` : "…"}</Leader>
+        <Leader k="burn">{stats ? (stats.burnShareBps > 0 ? `${pct(stats.burnShareBps)} of tax` : "none") : "…"}</Leader>
+        <Leader k="network">Base</Leader>
       </div>
       {official && <BurnLine token={meta.token} symbol={meta.symbol} />}
       <div className="chip-row">

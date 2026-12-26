@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { fmt, pct, shortAddr } from "../lib/format";
-import { explorerLink } from "../lib/pons/chain";
-import { readBurnHistory, readBurned, type BurnStats, type BurnTx } from "../lib/pons/read";
+import { explorerLink } from "../lib/chain/chain";
+import { readBurnHistory, readBurned, type BurnStats, type BurnTx } from "../lib/chain/read";
 
 const REFRESH_MS = 60_000;
 
@@ -59,7 +59,7 @@ export function BurnPanel({ token, symbol }: { token: Address; symbol: string })
         <h3>
           <span aria-hidden>🔥</span> burn
         </h3>
-        <span className="muted small">Bought supply is burned for good.</span>
+        <span className="muted small">Burned supply is gone for good.</span>
       </div>
       <div className="burn-total">
         <strong>{stats ? fmt(stats.burned) : "…"}</strong>
@@ -68,7 +68,7 @@ export function BurnPanel({ token, symbol }: { token: Address; symbol: string })
       <div className="meter burn-meter" role="progressbar" aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}>
         <div style={{ width: `${Math.max(share, stats && stats.burned > 0n ? 0.6 : 0)}%` }} />
       </div>
-      <p className="muted small">{stats ? `${pct(stats.bps)} of the 1B supply` : "Reading Robinhood Chain…"}</p>
+      <p className="muted small">{stats ? `${pct(stats.bps)} of the 1B supply` : "Reading Base…"}</p>
       <ul className="burn-list">
         {history === null ? (
           <li className="muted small">Loading burns…</li>

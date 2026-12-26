@@ -8,7 +8,7 @@ const SITE = (import.meta.env.VITE_SITE_URL || "https://www.trykips.app").replac
 export const shareUrl = (token: string) => `${SITE}/t/${token}`;
 
 export function xIntent(token: string, symbol: string, name: string): string {
-  const text = `$${symbol} · ${name} is live on Robinhood Chain via @trykips`;
+  const text = `$${symbol} · ${name} is live on Base via @trykips`;
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(shareUrl(token))}`;
 }
 

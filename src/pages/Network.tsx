@@ -2,28 +2,29 @@ import { useState } from "react";
 import { Corners, CopyButton, Leader, PageHead } from "../components/Ui";
 import { useChainStats } from "../lib/chainStats";
 import { errMsg, fmt, pct } from "../lib/format";
-import { PONS, RPC_URL, explorerLink } from "../lib/pons/chain";
+import { CLANKER, RPC_URL, UNISWAP, explorerLink } from "../lib/chain/chain";
 import { useWallet } from "../lib/wallet";
 
 const CONTRACTS: [string, string][] = [
-  ["Launch factory", PONS.factory],
-  ["Launch + buy router", PONS.launchAndBuyRouter],
-  ["Pool hook", PONS.memeHook],
-  ["Fee escrow", PONS.feeEscrow],
-  ["Buyback vault", PONS.buybackVault],
-  ["Liquidity locker", PONS.launchLocker],
+  ["Clanker v5 launch factory", CLANKER.factory],
+  ["Clanker tax hook", CLANKER.hook],
+  ["Clanker fee escrow", CLANKER.escrow],
+  ["Uniswap v4 pool manager", UNISWAP.poolManager],
+  ["Uniswap Universal Router", UNISWAP.router],
+  ["Uniswap v4 quoter", UNISWAP.quoter],
+  ["Permit2", UNISWAP.permit2],
 ];
 
 export function Network() {
   const { block, gasWei, env, online } = useChainStats();
   const { addNetwork } = useWallet();
   const [msg, setMsg] = useState("");
-  const cfg = env?.configs[0];
 
   return (
     <section className="wrap section">
-      <PageHead n="05" label="Network" title="Built on Robinhood Chain.">
-        KIPS reads and writes Robinhood Chain directly from your browser. These numbers are live.
+      <PageHead n="05" label="Network" title="Built on Base.">
+        KIPS launches on Clanker and trades on Uniswap v4, reading and writing Base directly from your browser. These
+        numbers are live.
       </PageHead>
 
       <div className="net-grid">
@@ -32,7 +33,7 @@ export function Network() {
           <Leader k="status">
             <span className={online ? "accent" : "bad"}>{online ? "● online" : "● unreachable"}</span>
           </Leader>
-          <Leader k="chain id">4663</Leader>
+          <Leader k="chain id">8453</Leader>
           <Leader k="block">{block !== null ? `#${block.toLocaleString("en-US")}` : "…"}</Leader>
           <Leader k="gas price">{gasWei !== null ? `${(Number(gasWei) / 1e9).toFixed(4)} gwei` : "…"}</Leader>
           <Leader k="currency">ETH</Leader>
@@ -42,7 +43,7 @@ export function Network() {
               className="chip chip-accent"
               onClick={() =>
                 addNetwork().then(
-                  () => setMsg("Robinhood Chain is set up in your wallet."),
+                  () => setMsg("Base is set up in your wallet."),
                   (e) => setMsg(errMsg(e)),
                 )
               }
@@ -58,11 +59,11 @@ export function Network() {
           <h3>Launch terms</h3>
           <Leader k="launches">{env ? (env.launchEnabled ? "open" : "paused") : "…"}</Leader>
           <Leader k="launch fee">{env ? `${fmt(env.launchFee)} ETH` : "…"}</Leader>
-          <Leader k="supply">{cfg ? fmt(cfg.supply) : "…"}</Leader>
-          <Leader k="curve fee">{cfg ? pct(cfg.curveFeeBps) : "…"}</Leader>
-          <Leader k="graduates at">{cfg ? `${fmt(cfg.graduationThreshold)} ETH` : "…"}</Leader>
-          <Leader k="max creator fee">{env ? pct(env.maxCreatorTaxBps) : "…"}</Leader>
-          <Leader k="after graduation">Uniswap v4 pool</Leader>
+          <Leader k="supply">{env ? fmt(env.supply) : "…"}</Leader>
+          <Leader k="trading tax">{env ? `${pct(env.minTaxBps)} to ${pct(env.maxTaxBps)}` : "…"}</Leader>
+          <Leader k="clanker share">half the tax at 1%, up to 1% of a trade</Leader>
+          <Leader k="liquidity">Uniswap v4, from the first block</Leader>
+          <Leader k="launchpad">Clanker v5</Leader>
         </Corners>
       </div>
 

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createWalletClient, custom, getAddress, numberToHex, type Address, type WalletClient } from "viem";
 import { errMsg, shortAddr } from "./format";
-import { RPC_URL, robinhoodChain } from "./pons/chain";
+import { EXPLORER_URL, RPC_URL, appChain } from "./chain/chain";
 
 interface Eip1193 {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;
@@ -27,9 +27,9 @@ interface WalletState {
   connect(): Promise<void>;
   connectWith(id: string): Promise<void>;
   disconnect(): void;
-  /** Adds Robinhood Chain to the connected (or first detected) wallet and switches to it. */
+  /** Adds Base to the connected (or first detected) wallet and switches to it. */
   addNetwork(): Promise<void>;
-  /** Returns a client on Robinhood Chain, prompting a network switch if needed. */
+  /** Returns a client on Base, prompting a network switch if needed. */
   getClient(): Promise<WalletClient>;
 }
 
@@ -60,7 +60,7 @@ function remembered(): string | null {
 }
 
 async function ensureChain(p: Eip1193) {
-  const chainId = numberToHex(robinhoodChain.id);
+  const chainId = numberToHex(appChain.id);
   try {
     await p.request({ method: "wallet_switchEthereumChain", params: [{ chainId }] });
   } catch (e) {
@@ -71,9 +71,10 @@ async function ensureChain(p: Eip1193) {
       params: [
         {
           chainId,
-          chainName: robinhoodChain.name,
-          nativeCurrency: robinhoodChain.nativeCurrency,
+          chainName: appChain.name,
+          nativeCurrency: appChain.nativeCurrency,
           rpcUrls: [RPC_URL],
+          blockExplorerUrls: [EXPLORER_URL],
         },
       ],
     });
@@ -190,7 +191,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const getClient = useCallback(async () => {
     if (!active || !account) throw new Error("Connect a wallet first.");
     await ensureChain(active.provider);
-    return createWalletClient({ account, chain: robinhoodChain, transport: custom(active.provider) });
+    return createWalletClient({ account, chain: appChain, transport: custom(active.provider) });
   }, [active, account]);
 
   useEffect(() => {
@@ -283,7 +284,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
               </>
             )}
             {error && <p className="note bad">{error}</p>}
-            <p className="muted small">KIPS runs on Robinhood Chain. Your wallet will ask to switch network.</p>
+            <p className="muted small">KIPS runs on Base. Your wallet will ask to switch network.</p>
           </div>
         </div>
       )}

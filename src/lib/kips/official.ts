@@ -1,4 +1,10 @@
-// The official $KIPS token on Robinhood Chain, featured at the top of Explore.
-export const OFFICIAL_TOKEN = "0xd1F91331F3c9CE8b4C4E265392c27Afb90a7f82C" as const;
+import type { Address } from "viem";
 
-export const isOfficial = (token: string) => token.toLowerCase() === OFFICIAL_TOKEN.toLowerCase();
+/**
+ * The official $KIPS token on Base, featured at the top of Explore and in the
+ * Terminal. KIPS moved to Base before relaunching $KIPS there, so this is
+ * empty for now: put the Base contract address here once $KIPS is live.
+ */
+export const OFFICIAL_TOKEN = null as Address | null;
+
+export const isOfficial = (token: string) => OFFICIAL_TOKEN !== null && token.toLowerCase() === OFFICIAL_TOKEN.toLowerCase();

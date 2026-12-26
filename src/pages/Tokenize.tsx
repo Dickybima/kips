@@ -18,14 +18,14 @@ import {
   type XProfile,
 } from "../lib/kips/xprofile";
 import { useChainStats } from "../lib/chainStats";
-import { errMsg, fmt, parseAmount, shortAddr } from "../lib/format";
-import { readLaunchEnv, type LaunchEnv } from "../lib/pons/read";
-import { prepareLaunch, waitForLaunch } from "../lib/pons/write";
+import { errMsg, fmt, launchFeeText, parseAmount, shortAddr } from "../lib/format";
+import type { LaunchEnv } from "../lib/chain/read";
+import { prepareLaunch, waitForLaunch } from "../lib/chain/write";
 import { useWallet } from "../lib/wallet";
 
 const SLIPPAGE_BPS = 500n;
-/** Creator fee on every trade, paid to the launcher's wallet. */
-const CREATOR_FEE_BPS = 100;
+/** Trading tax on every buy and sell: Clanker's default. Its creator share goes to the launcher's wallet. */
+const TAX_BPS = 100;
 
 type Line = { text: string; tone: "dim" | "ok" | "err"; href?: string };
 
@@ -47,14 +47,8 @@ export function Tokenize() {
 
   const log = (text: string, tone: Line["tone"] = "dim", href?: string) => setLines((l) => [...l, { text, tone, href }]);
 
-  useEffect(() => {
-    if (!account) return setEnv(sharedEnv);
-    let live = true;
-    readLaunchEnv(account).then((e) => live && setEnv(e), () => live && setEnv(sharedEnv));
-    return () => {
-      live = false;
-    };
-  }, [account, sharedEnv]);
+  // Launch settings are the same for every wallet on Base.
+  useEffect(() => setEnv(sharedEnv), [sharedEnv]);
 
   // A filled-in link (#/tokenize?u=jack) looks the profile up; launching still waits for the person.
   const linked = useRef(false);
@@ -99,9 +93,8 @@ export function Tokenize() {
       return void connect().catch(() => undefined);
     }
     const e = env;
-    if (!e) return log("Still reading Robinhood Chain. Try again in a moment.", "err");
-    if (!e.launchEnabled || e.configs.length === 0) return log("Launches are currently paused by the protocol.", "err");
-    if (e.canLaunch === false) return log("Launching is not open to this wallet yet.", "err");
+    if (!e) return log("Still reading Base. Try again in a moment.", "err");
+    if (!e.launchEnabled) return log("Launches are currently paused by the protocol.", "err");
     const initialBuy = buy.trim() ? parseAmount(buy) : 0n;
     if (initialBuy === null) return log("Initial buy must be an ETH amount, for example 0.01.", "err");
 
@@ -115,22 +108,20 @@ export function Tokenize() {
         problems.forEach((p) => log(p, "err"));
         return;
       }
-      log("Checking the launch on Robinhood Chain…");
+      log("Checking the launch on Base…");
       const p = await prepareLaunch({
         form,
         account,
         creatorFeeRecipient: account,
-        creatorTaxBps: CREATOR_FEE_BPS,
-        buybackEnabled: false,
-        launchConfigId: e.configs[0].id,
-        launchFee: e.launchFee,
+        taxBps: TAX_BPS,
+        burnShareBps: 0,
         initialBuy,
         slippageBps: SLIPPAGE_BPS,
       });
       const got = p.tokensOut > 0n ? ` and get about ${fmt(p.tokensOut)} ${form.symbol}` : "";
       log(`Looks good. Approve in your wallet: you pay ${fmt(p.value)} ETH${got}, plus gas.`);
       const hash = await p.send(await getClient());
-      log(`Sent ${shortAddr(hash)}. Waiting for Robinhood Chain to confirm…`);
+      log(`Sent ${shortAddr(hash)}. Waiting for Base to confirm…`);
       const token = await waitForLaunch(hash);
       setLaunched(token);
       setLaunches((n) => n + 1);
@@ -149,7 +140,7 @@ export function Tokenize() {
   return (
     <section className="wrap section tokenize">
       <PageHead n="04" label="Tokenize X" title="Tokenize any X profile.">
-        Type a username. KIPS reads the profile and turns it into a token on Robinhood Chain: the name, the picture
+        Type a username. KIPS reads the profile and turns it into a token on Base: the name, the picture
         and the bio, ready to trade.
       </PageHead>
 
@@ -222,7 +213,7 @@ export function Tokenize() {
 
           <p className="note small">
             Anyone can tokenize a public profile. This token is not created or endorsed by @{profile.handle} unless
-            they launched it themselves. The 1% creator fee goes to the wallet that launches it.
+            they launched it themselves. Trades pay a 1% tax: the creator share goes to the wallet that launches it.
           </p>
 
           {launched ? (
@@ -249,7 +240,7 @@ export function Tokenize() {
               {launching ? "Launching…" : !account ? "Connect wallet" : `Launch $${symbol || "TICKER"}`}
             </button>
           )}
-          {env && <p className="muted small tx-fee">Launch fee {fmt(env.launchFee)} ETH + gas</p>}
+          {env && <p className="muted small tx-fee">{launchFeeText(env.launchFee)}</p>}
         </Corners>
       )}
 

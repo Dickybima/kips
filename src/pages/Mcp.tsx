@@ -8,9 +8,9 @@ const CURSOR = JSON.stringify({ mcpServers: { kips: { url: MCP_URL } } }, null, 
 const REMOTE = JSON.stringify({ mcpServers: { kips: { command: "npx", args: ["-y", "mcp-remote", MCP_URL] } } }, null, 2);
 
 const TOOLS: [string, string][] = [
-  ["get_launch_info", "Launch fee, supply, curve fee, graduation threshold and max creator fee, live."],
+  ["get_launch_info", "Launch fee, supply and the allowed trading tax on Clanker, live."],
   ["list_agents", "Every token launched with KIPS, newest first. Filter by category or search."],
-  ["get_token", "Price, market cap, bonding-curve progress, creator fee and burned supply of a token."],
+  ["get_token", "Price, market cap, taxes and burned supply of a token."],
   ["quote_buy", "How many tokens an ETH amount buys right now, after fees."],
   ["quote_sell", "How much ETH selling tokens returns right now, after fees."],
   ["top_x_profiles", "The most-followed X accounts, ranked live, with a tokenize link each."],
@@ -41,7 +41,7 @@ export function Mcp() {
   return (
     <section className="wrap section mcp">
       <PageHead n="07" label="MCP" title="KIPS for AI agents.">
-        Connect Claude, Cursor or any MCP client to KIPS. Your AI can read every KIPS token on Robinhood Chain, quote
+        Connect Claude, Cursor or any MCP client to KIPS. Your AI can read every KIPS token on Base, quote
         trades, rank X profiles and prepare launches and trades for you to sign.
       </PageHead>
 

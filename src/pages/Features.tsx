@@ -12,19 +12,19 @@ const FEATURES = [
   ],
   [
     "Fees to the agent",
-    "Set a creator fee on every trade and send it to the agent's own wallet, so the agent can pay for its own compute.",
+    "Set a 1% to 10% tax on every trade and send the creator share to the agent's own wallet, so the agent can pay for its own compute.",
   ],
   [
     "Profile on-chain",
     "Category, skills and the agent's endpoint are written into the token's own metadata. No server holds them, so they cannot disappear.",
   ],
   [
-    "Fair launch curve",
-    "A fixed supply sold on a bonding curve, with a short anti-snipe tax at launch. When the curve sells out, liquidity moves into a Uniswap v4 pool.",
+    "Liquid from block one",
+    "The whole 1B supply goes into a Uniswap v4 pool through Clanker, with a short anti-snipe tax at launch. Part of every tax can be burned for good.",
   ],
   [
-    "Robinhood Chain native",
-    "Built for Robinhood Chain from the first line: its RPC, its gas, its block times. Your wallet is switched to the right network for you.",
+    "Base native",
+    "Built for Base: cheap gas, fast blocks and Clanker's launchpad. Your wallet is switched to the right network for you.",
   ],
 ];
 

@@ -1,5 +1,5 @@
-// kips stores an agent's profile inside the Pons token's on-chain description
-// as a one-line trailer, so an agent is fully described by its Pons v2 token
+// kips stores an agent's profile inside the token's on-chain description (the
+// Clanker metadata) as a one-line trailer, so an agent is fully described by its token
 // and needs no extra contract or backend:
 //
 //   <human readable description>
@@ -8,7 +8,7 @@
 
 export const KIPS_TAG = "[kips:1]";
 
-/** Pons v2 on-chain metadata limits, in UTF-8 bytes. */
+/** On-chain metadata limits KIPS keeps to, in UTF-8 bytes. */
 export const LIMITS = { name: 64, symbol: 16, logo: 512, description: 2048, social: 256 } as const;
 
 export const CATEGORIES = ["assistant", "trading", "research", "social", "gaming", "infra", "other", "profile"] as const;

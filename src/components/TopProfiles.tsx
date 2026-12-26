@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { publicClient } from "../lib/pons/chain";
-import { scanAgents } from "../lib/pons/read";
+import { publicClient } from "../lib/chain/chain";
+import { scanAgents } from "../lib/chain/read";
 import { compactCount, fetchXProfile, xUrl, type XProfile } from "../lib/kips/xprofile";
 import { eachLimited, groupByHandle, mergeTop, type ProfileToken, type RankedProfile } from "../lib/kips/topProfiles";
 import { errMsg } from "../lib/format";

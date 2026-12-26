@@ -37,3 +37,6 @@ export function errMsg(e: unknown): string {
   const o = e as { shortMessage?: string; message?: string };
   return o?.shortMessage || o?.message || String(e);
 }
+
+/** "No launch fee, only gas" on Clanker today; the fee is read from the factory. */
+export const launchFeeText = (fee: bigint) => (fee > 0n ? `Launch fee ${fmt(fee)} ETH + gas` : "No launch fee, only gas");

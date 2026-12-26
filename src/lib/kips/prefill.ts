@@ -26,6 +26,8 @@ const LAUNCH_FIELDS: Record<string, keyof Answers> = {
   endpoint: "endpoint",
   buy: "buy",
   fee: "tax",
+  tax: "tax",
+  burn: "burn",
 };
 
 /** Launch-form answers carried in a link; the form still validates each one. */

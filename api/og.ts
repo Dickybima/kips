@@ -1,42 +1,32 @@
 // Vercel Function: the share card for a token, as a 1200x630 PNG.
 // GET /api/og?token=0x...
-// Everything on the card is read from Robinhood Chain when the card is made.
-// This file is self-contained: a Vercel Function cannot import other files
-// from the app at runtime.
+// Everything on the card is read from Base when the card is made: the token's
+// Clanker metadata, its Uniswap v4 pool price and its burned supply.
+// Vercel Functions cannot import the app's own files at runtime, so the reads
+// are written out here; npm packages (viem, clanker-sdk) import fine.
 import { Resvg } from "@resvg/resvg-js";
 import satori from "satori";
 import sharp from "sharp";
+import { TaxLaunchHook_abi, TaxLaunchToken_abi, TaxRWAERC20LaunchpadFactory_abi } from "clanker-sdk/v5";
 import { createPublicClient, http, isAddress, parseAbi, type Address } from "viem";
+import { base } from "viem/chains";
 
 declare const process: { env: Record<string, string | undefined> };
 
-const RPC = "https://rpc.mainnet.chain.robinhood.com";
-const FACTORY: Address = "0x7eD598BcEf8bd9Edd8C97A195C6d13f40801EC7e";
-const OFFICIAL = "0xd1f91331f3c9ce8b4c4e265392c27afb90a7f82c";
+const RPC = process.env.VITE_RPC_URL || "https://base-rpc.publicnode.com";
+const FACTORY: Address = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
+const HOOK: Address = "0x5E320eA6278107968C119942E57d876c5F922AcC";
+const STATE_VIEW: Address = "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71";
+/** The official $KIPS on Base; empty until it launches there. */
+const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
 const WAD = 10n ** 18n;
 const INITIAL_SUPPLY = 1_000_000_000n * WAD;
 const DEAD: Address[] = ["0x000000000000000000000000000000000000dEaD", "0x0000000000000000000000000000000000000000"];
 const KIPS_TAG = "[kips:1]";
 
-const client = createPublicClient({ transport: http(RPC, { batch: true, retryCount: 2 }) });
-
-const factoryAbi = parseAbi([
-  "struct LaunchedToken { address token; address curve; address deployer; address creatorFeeRecipient; address pairToken; uint256 graduationThreshold; uint24 poolFee; int24 tickSpacing; uint16 creatorTaxBps; bool buybackEnabled; uint8 phase; uint256 sweptQuote; uint256 sweptTokens; uint256 sweptAt; bool exists; }",
-  "function getLaunchedToken(address token) view returns (LaunchedToken)",
-]);
-const tokenAbi = parseAbi([
-  "struct Socials { string twitter; string telegram; string discord; string website; string farcaster; }",
-  "function name() view returns (string)",
-  "function symbol() view returns (string)",
-  "function totalSupply() view returns (uint256)",
-  "function balanceOf(address account) view returns (uint256)",
-  "function getTokenInfo() view returns (address tokenDeployer, string tokenLogo, string tokenDescription, Socials tokenSocials)",
-]);
-const curveAbi = parseAbi([
-  "function getReserves() view returns (uint256 quoteReserve, uint256 tokenReserve)",
-  "function realQuoteReserve() view returns (uint256)",
-]);
+const client = createPublicClient({ chain: base, transport: http(RPC, { batch: true, retryCount: 2 }) });
+const stateViewAbi = parseAbi(["function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)"]);
 
 export interface CardData {
   token: Address;
@@ -47,11 +37,9 @@ export interface CardData {
   badge: string;
   /** Market cap in wei of ETH; null when the price is unknown. */
   marketCap: bigint | null;
-  raised: bigint;
-  threshold: bigint;
-  graduated: boolean;
+  buyTaxBps: number;
+  sellTaxBps: number;
   burned: bigint;
-  creatorTaxBps: number;
 }
 
 /** The human description and the KIPS category, from the on-chain description. */
@@ -66,38 +54,62 @@ export function splitDescription(description: string): { about: string; category
   }
 }
 
+const parseJson = (raw: string): Record<string, unknown> => {
+  try {
+    const v: unknown = JSON.parse(raw);
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+
+/** ETH per whole token, scaled by 1e18, from a pool's sqrt price. */
+export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): bigint {
+  if (sqrtPriceX96 === 0n) return 0n;
+  const Q192 = 1n << 192n;
+  const sq = sqrtPriceX96 * sqrtPriceX96;
+  return tokenIsCurrency0 ? (sq * WAD) / Q192 : (Q192 * WAD) / sq;
+}
+
 export async function readCard(token: Address): Promise<CardData | null> {
-  const t = { address: token, abi: tokenAbi } as const;
-  const launched = await client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getLaunchedToken", args: [token] });
-  if (!launched.exists) return null;
-  const c = { address: launched.curve, abi: curveAbi } as const;
-  const [name, symbol, info, supply, reserves, raised, ...dead] = await Promise.all([
+  const f = { address: FACTORY, abi: TaxRWAERC20LaunchpadFactory_abi } as const;
+  const t = { address: token, abi: TaxLaunchToken_abi } as const;
+  const isLaunch = await client.readContract({ ...f, functionName: "isLaunchToken", args: [token] }).catch(() => false);
+  if (!isLaunch) return null;
+  const extra = (key: string) => client.readContract({ ...t, functionName: "extraMetadata", args: [key] }).catch(() => "");
+  const [rights, name, symbol, image, metadata, context, supply, ...dead] = await Promise.all([
+    client.readContract({ ...f, functionName: "creatorRights", args: [token] }),
     client.readContract({ ...t, functionName: "name" }),
     client.readContract({ ...t, functionName: "symbol" }),
-    client.readContract({ ...t, functionName: "getTokenInfo" }),
+    extra("image"),
+    extra("metadata"),
+    extra("context"),
     client.readContract({ ...t, functionName: "totalSupply" }),
-    client.readContract({ ...c, functionName: "getReserves" }).catch(() => null),
-    client.readContract({ ...c, functionName: "realQuoteReserve" }).catch(() => 0n),
     ...DEAD.map((a) => client.readContract({ ...t, functionName: "balanceOf", args: [a] }).catch(() => 0n)),
   ]);
-  const [, logo, description] = info;
-  const { about, category } = splitDescription(description);
-  const price = reserves && reserves[1] > 0n ? (reserves[0] * WAD) / reserves[1] : null;
+  const poolId = rights.poolId;
+  const [config, slot0] = await Promise.all([
+    client.readContract({ address: HOOK, abi: TaxLaunchHook_abi, functionName: "poolConfig", args: [poolId] }),
+    client.readContract({ address: STATE_VIEW, abi: stateViewAbi, functionName: "getSlot0", args: [poolId] }).catch(() => null),
+  ]);
+  const meta = parseJson(metadata);
+  const kips = parseJson(context).interface === "KIPS";
+  const { about, category } = splitDescription(typeof meta.description === "string" ? meta.description : "");
+  const price = slot0 ? priceFromSqrt(slot0[0], config[1]) : null;
   const burned = dead.reduce((s, b) => s + b, supply < INITIAL_SUPPLY ? INITIAL_SUPPLY - supply : 0n);
-  const official = token.toLowerCase() === OFFICIAL;
+  const official = OFFICIAL !== "" && token.toLowerCase() === OFFICIAL;
+  const tax = config[12];
   return {
     token,
     name,
     symbol,
-    logo,
+    logo: image,
     about,
-    badge: official ? "OFFICIAL" : category === "profile" ? "X PROFILE" : category ? category.toUpperCase() : "TOKEN",
+    badge: official ? "OFFICIAL" : category === "profile" ? "X PROFILE" : category ? category.toUpperCase() : kips ? "AGENT" : "TOKEN",
     marketCap: price !== null ? (price * supply) / WAD : null,
-    raised,
-    threshold: launched.graduationThreshold,
-    graduated: launched.phase !== 0,
+    buyTaxBps: tax.buyTaxRate / 10_000,
+    sellTaxBps: tax.sellTaxRate / 10_000,
     burned,
-    creatorTaxBps: launched.creatorTaxBps,
   };
 }
 
@@ -202,17 +214,16 @@ const MARK =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#070809"/><g fill="none" stroke="#00c805" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 7H7v18h3M22 7h3v18h-3"/><circle cx="16" cy="13" r="3"/><path d="M16 16v4M12.5 23h7"/></g></svg>',
   );
 
-function stat(label: string, value: string, color = C.fg): Node {
+function stat(label: string, value: string, color = C.fg, first = false): Node {
   return h(
     "div",
-    { display: "flex", flexDirection: "column", gap: 8, padding: "18px 24px", flex: 1, borderLeft: `1px solid ${C.line}` },
+    { display: "flex", flexDirection: "column", gap: 8, padding: "18px 24px", flex: 1, borderLeft: first ? "none" : `1px solid ${C.line}` },
     h("div", { fontSize: 18, color: C.muted, letterSpacing: 2 }, label.toUpperCase()),
     h("div", { fontSize: 32, fontWeight: 700, color }, value),
   );
 }
 
 export function card(d: CardData, logo: string | null): Node {
-  const pct = d.threshold > 0n ? Math.min(100, Number((d.raised * 10_000n) / d.threshold) / 100) : 0;
   const initials = d.symbol.slice(0, 2).toUpperCase();
   return h(
     "div",
@@ -265,29 +276,15 @@ export function card(d: CardData, logo: string | null): Node {
     h(
       "div",
       { display: "flex", marginTop: "auto", border: `1px solid ${C.line}`, background: "rgba(13,15,17,0.85)", borderRadius: 10 },
-      h(
-        "div",
-        { display: "flex", flexDirection: "column", gap: 12, padding: "18px 24px", flex: 1.6 },
-        h(
-          "div",
-          { display: "flex", justifyContent: "space-between", fontSize: 18, color: C.muted, letterSpacing: 2 },
-          h("div", {}, d.graduated ? "GRADUATED" : "BONDING CURVE"),
-          h("div", { color: C.fg }, d.graduated ? "Uniswap v4" : `${short(d.raised)} / ${short(d.threshold)} ETH`),
-        ),
-        h(
-          "div",
-          { display: "flex", height: 14, background: "#15181b", borderRadius: 7, overflow: "hidden" },
-          h("div", { width: `${d.graduated ? 100 : Math.max(pct, 1.5)}%`, background: C.green, borderRadius: 7 }),
-        ),
-      ),
-      stat("Market cap", d.marketCap !== null ? `${short(d.marketCap)} ETH` : "—"),
-      d.burned > 0n ? stat("Burned", `${short(d.burned)}`, C.fire) : stat("Creator fee", `${d.creatorTaxBps / 100}%`),
+      stat("Market cap", d.marketCap !== null ? `${short(d.marketCap)} ETH` : "—", C.fg, true),
+      stat("Tax", d.buyTaxBps === d.sellTaxBps ? `${d.buyTaxBps / 100}%` : `${d.buyTaxBps / 100}% / ${d.sellTaxBps / 100}%`),
+      d.burned > 0n ? stat("Burned", `${short(d.burned)}`, C.fire) : stat("Pool", "Uniswap v4"),
     ),
     // footer
     h(
       "div",
       { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 24, fontSize: 22, color: C.muted },
-      h("div", { display: "flex" }, "Live on Robinhood Chain"),
+      h("div", { display: "flex" }, "Live on Base"),
       h("div", { display: "flex", color: C.fg, fontWeight: 700 }, "trykips.app"),
     ),
     ),

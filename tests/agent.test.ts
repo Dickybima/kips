@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { decodeFunctionData, encodeFunctionData, toFunctionSelector, zeroAddress, zeroHash } from "viem";
 import {
   KIPS_TAG,
   LIMITS,
@@ -10,7 +9,8 @@ import {
   validateLaunchForm,
   type LaunchForm,
 } from "../src/lib/kips/agent";
-import { factoryAbi, routerAbi } from "../src/lib/pons/abi";
+import { clankerTokenV5 } from "clanker-sdk/v5";
+import { clankerTokenConfig } from "../src/lib/chain/write";
 
 const profile = { category: "trading" as const, skills: ["Swaps", " alerts ", "swaps"], endpoint: "https://a.example/mcp" };
 
@@ -57,7 +57,7 @@ describe("validateLaunchForm", () => {
     socials: { twitter: "", telegram: "", discord: "", website: "" },
   };
   it("accepts a minimal form", () => expect(validateLaunchForm(ok)).toEqual([]));
-  it("enforces Pons byte limits, counting the profile trailer", () => {
+  it("enforces the metadata byte limits, counting the profile trailer", () => {
     expect(validateLaunchForm({ ...ok, name: "", symbol: "" })).toHaveLength(2);
     expect(validateLaunchForm({ ...ok, symbol: "é".repeat(9) })).toHaveLength(1);
     expect(validateLaunchForm({ ...ok, about: "a".repeat(LIMITS.description) })).toHaveLength(1);
@@ -65,35 +65,43 @@ describe("validateLaunchForm", () => {
   });
 });
 
-describe("Pons v2 ABI", () => {
-  const params = {
+describe("Clanker v5 launch config", () => {
+  const form: LaunchForm = {
     name: "Atlas",
     symbol: "ATLAS",
-    logo: "",
-    description: encodeDescription("An agent.", profile),
-    socials: { twitter: "", telegram: "", discord: "", website: "", farcaster: "" },
-    creatorFeeRecipient: zeroAddress,
-    creatorTaxBps: 100,
-    buybackEnabled: false,
-    expectedEconomics: zeroHash,
-    salt: zeroHash,
+    logo: "https://www.trykips.app/og.jpg",
+    about: "An agent.",
+    profile: { category: "trading", skills: ["swaps"], endpoint: "" },
+    socials: { twitter: "https://x.com/atlas", telegram: "", discord: "", website: "https://atlas.example" },
   };
-  const tuple = "(string,string,string,string,(string,string,string,string,string),address,uint16,bool,bytes32,bytes32)";
+  const req = {
+    form,
+    account: "0x1111111111111111111111111111111111111111" as const,
+    creatorFeeRecipient: "0x2222222222222222222222222222222222222222" as const,
+    taxBps: 250,
+    burnShareBps: 2500,
+    initialBuy: 10n ** 16n,
+    slippageBps: 500n,
+  };
 
-  it("encodes launchToken with the on-chain signature", () => {
-    const data = encodeFunctionData({ abi: factoryAbi, functionName: "launchToken", args: [params, 0n, zeroAddress, []] });
-    expect(data.slice(0, 10)).toBe(toFunctionSelector(`launchToken(${tuple},uint256,address,address[])`));
-    const decoded = decodeFunctionData({ abi: factoryAbi, data });
-    expect(decodeDescription((decoded.args[0] as typeof params).description).profile?.category).toBe("trading");
+  it("passes the official SDK schema and marks the launch as KIPS", () => {
+    const config = clankerTokenConfig(req);
+    const parsed = clankerTokenV5.parse(config);
+    expect(parsed.context.interface).toBe("KIPS");
+    expect(parsed.buyFee).toBe(2.5);
+    expect(parsed.sellFee).toBe(2.5);
+    expect(parsed.burn).toBe(25);
+    expect(parsed.devBuy?.ethAmount).toBe("0.01");
+    expect(parsed.rewards?.recipients).toEqual([{ admin: req.account, recipient: req.creatorFeeRecipient, bps: 10_000 }]);
+    expect(decodeDescription(parsed.metadata!.description!).profile?.category).toBe("trading");
+    expect(parsed.metadata?.socialMediaUrls).toEqual([
+      { platform: "x", url: "https://x.com/atlas" },
+      { platform: "website", url: "https://atlas.example" },
+    ]);
   });
-  it("encodes launchAndBuy with the on-chain signature", () => {
-    const data = encodeFunctionData({
-      abi: routerAbi,
-      functionName: "launchAndBuy",
-      args: [params, 0n, zeroAddress, 1n, 0n, zeroAddress, [zeroAddress]],
-    });
-    expect(data.slice(0, 10)).toBe(
-      toFunctionSelector(`launchAndBuy(${tuple},uint256,address,uint256,uint256,address,address[])`),
-    );
+  it("leaves out the dev buy and burn when not asked for", () => {
+    const parsed = clankerTokenV5.parse(clankerTokenConfig({ ...req, initialBuy: 0n, burnShareBps: 0 }));
+    expect(parsed.devBuy).toBeUndefined();
+    expect(parsed.burn).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-/* KIPS — terminal-styled, on Robinhood Chain. */
+/* KIPS — terminal-styled, on Base. */
 :root,
 :root[data-theme="dark"] {
   --bg: #070809;
@@ -9,7 +9,7 @@
   --fg: #e8eaec;
   --muted: #8a9096;
   --dim: #5d6368;
-  --accent: #00c805; /* Robinhood green */
+  --accent: #00c805; /* KIPS green */
   --accent-ink: #031203;
   --accent-soft: rgba(0, 200, 5, 0.12);
   --bad: #ff6b61;
