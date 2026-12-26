@@ -1,8 +1,8 @@
 // Vercel Function: the share link for a token, served at /t/<address>.
 // Link previews (X, Telegram, Discord) read the meta tags, which point at
 // the generated card from /api/og; people are sent straight to the token
-// page. The app uses #/ routes, which never reach a server, so a shared
-// #/agent/... link cannot have its own preview: this page is that preview.
+// page. The token page itself is a client-side app page, so it has no
+// per-token meta tags of its own: this page is its preview.
 // Self-contained: a Vercel Function cannot import other app files at runtime.
 import { createPublicClient, http, isAddress, parseAbi, type Address } from "viem";
 
@@ -29,7 +29,7 @@ const oneLine = (s: string, max: number) => {
 };
 
 export function sharePage(token: Address, name: string, symbol: string, about: string): string {
-  const page = `${SITE}/#/agent/${token}`;
+  const page = `${SITE}/agent/${token}`;
   const image = `${SITE}/api/og?token=${token}`;
   const title = `${oneLine(name, 60)} ($${oneLine(symbol, 16)}) on KIPS`;
   const description = oneLine(about, 200) || `Trade $${oneLine(symbol, 16)} on Base with KIPS.`;
@@ -67,7 +67,7 @@ export function sharePage(token: Address, name: string, symbol: string, about: s
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const raw = url.searchParams.get("token") ?? url.pathname.split("/").pop() ?? "";
-  if (!isAddress(raw)) return Response.redirect(`${SITE}/#/explore`, 302);
+  if (!isAddress(raw)) return Response.redirect(`${SITE}/explore`, 302);
   let name = "", symbol = "", about = "";
   try {
     const t = { address: raw, abi: tokenAbi } as const;
@@ -88,7 +88,7 @@ export async function GET(request: Request): Promise<Response> {
     [name, symbol, about] = [n, s, at === -1 ? description : description.slice(0, at)];
   } catch {
     // Not a token (or the chain is unreachable): still send people to the page.
-    return Response.redirect(`${SITE}/#/agent/${raw}`, 302);
+    return Response.redirect(`${SITE}/agent/${raw}`, 302);
   }
   return new Response(sharePage(raw, name, symbol, about), {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300, s-maxage=600" },

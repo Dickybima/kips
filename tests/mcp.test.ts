@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { POST, GET, TOOLS, appLink, handle, parseHandle, poolKeyFor as mcpPoolKey, priceFromSqrt as mcpPrice } from "../api/mcp";
 import { poolKeyFor, priceFromSqrt } from "../src/lib/chain/read";
-import { hashParams, launchPrefill } from "../src/lib/kips/prefill";
+import { launchPrefill, routeParams } from "../src/lib/kips/prefill";
 import { parseTrade } from "../src/lib/kips/trade-intent";
 
 const rpc = (body: unknown) => POST(new Request("https://www.trykips.app/api/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
@@ -48,8 +48,8 @@ describe("prepare tools", () => {
       params: { name: "prepare_launch", arguments: { name: "Atlas & Co", ticker: "$atlas", description: "Trades momentum", x: "@atlas", initial_buy_eth: "0.01", tax_pct: 2, burn_pct: 25 } },
     });
     const link = (r?.result as { structuredContent: { link: string } }).structuredContent.link;
-    expect(link.startsWith("https://www.trykips.app/#/agent?")).toBe(true);
-    expect(launchPrefill(hashParams(link.slice(link.indexOf("#"))))).toEqual({
+    expect(link.startsWith("https://www.trykips.app/agent?")).toBe(true);
+    expect(launchPrefill(routeParams(link))).toEqual({
       name: "Atlas & Co", symbol: "ATLAS", about: "Trades momentum", twitter: "https://x.com/atlas", buy: "0.01", tax: "2", burn: "25",
     });
   });
@@ -60,7 +60,7 @@ describe("prepare tools", () => {
     expect(parseTrade(`sell all ${T}`)).toMatchObject({ kind: "sell", amount: { kind: "all" } });
     expect(parseTrade(`sell 1000000 ${T}`)).toMatchObject({ kind: "sell", amount: { kind: "tokens", amount: "1000000" } });
     const link = appLink("terminal", { cmd: `sell 50% ${T}` });
-    expect(hashParams(link.slice(link.indexOf("#"))).get("cmd")).toBe(`sell 50% ${T}`);
+    expect(routeParams(link).get("cmd")).toBe(`sell 50% ${T}`);
   });
   it("reads X handles like the site does", () => {
     expect(parseHandle("https://x.com/jack?s=1")).toBe("jack");

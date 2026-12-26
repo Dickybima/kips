@@ -1,14 +1,14 @@
 // Filled-in links, e.g. from the KIPS MCP server or a shared link:
-//   #/agent?name=Atlas&ticker=ATLAS&about=...   the launch form
-//   #/terminal?cmd=swap 0.01 eth to kips        a Terminal order, typed in
-//   #/tokenize?u=jack                            an X profile, looked up
+//   /agent?name=Atlas&ticker=ATLAS&about=...   the launch form
+//   /terminal?cmd=swap 0.01 eth to atlas       a Terminal order, typed in
+//   /tokenize?u=jack                           an X profile, looked up
 // Nothing runs on its own: every launch and trade still waits for the person.
 import type { Answers } from "./wizard";
 
-/** The query part of the current #/ route. */
-export function hashParams(hash = typeof location === "undefined" ? "" : location.hash): URLSearchParams {
-  const at = hash.indexOf("?");
-  return new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
+/** The query string of the current page, or of a given URL or "?..." string. */
+export function routeParams(from = typeof location === "undefined" ? "" : location.search): URLSearchParams {
+  const at = from.indexOf("?");
+  return new URLSearchParams(at === -1 ? "" : from.slice(at + 1).split("#")[0]);
 }
 
 const LAUNCH_FIELDS: Record<string, keyof Answers> = {

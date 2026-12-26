@@ -16,6 +16,10 @@
     {
       "source": "/t/:token",
       "destination": "/api/share?token=:token"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }

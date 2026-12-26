@@ -5,6 +5,7 @@ import { KipsMark, Menu, Close, Moon, Sun, Wallet, XLogo } from "./components/Ic
 /** KIPS on X. */
 export const X_URL = "https://x.com/trykips";
 import { Ticker } from "./components/Ticker";
+import { interceptLinks, onNavigate } from "./lib/router";
 import { shortAddr } from "./lib/format";
 import { useWallet } from "./lib/wallet";
 import { Agent } from "./pages/Agent";
@@ -32,8 +33,9 @@ export const NAV: { page: Page; label: string; blurb: string }[] = [
   { page: "mcp", label: "MCP", blurb: "Use KIPS from Claude, Cursor and other AI agents." },
 ];
 
-function parseRoute(hash: string): Route {
-  const [, page, arg] = hash.replace(/^#/, "").split("?")[0].split("/");
+/** Reads the page from a clean path: "/explore", "/agent/0x...", "/agent?name=Atlas". */
+export function parseRoute(path: string): Route {
+  const [, page, arg] = path.split(/[?#]/)[0].split("/");
   if (page === "agent" && arg && isAddress(arg)) return { page: "token", token: arg };
   if (page === "kips" || page === "launch") return { page: "agent" };
   const known = NAV.find((n) => n.page === page);
@@ -52,22 +54,26 @@ function initialTheme(): Theme {
 }
 
 export function App() {
-  const [route, setRoute] = useState<Route>(() => parseRoute(location.hash));
-  // Filled-in links (#/agent?name=...) remount their page so it reads the new values.
-  const [query, setQuery] = useState(() => location.hash.split("?")[1] ?? "");
+  const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname));
+  // Filled-in links (/agent?name=...) remount their page so it reads the new values.
+  const [query, setQuery] = useState(() => location.search);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [menu, setMenu] = useState(false);
   const { account, connect } = useWallet();
 
   useEffect(() => {
-    const onHash = () => {
-      setRoute(parseRoute(location.hash));
-      setQuery(location.hash.split("?")[1] ?? "");
+    const onRoute = () => {
+      setRoute(parseRoute(location.pathname));
+      setQuery(location.search);
       setMenu(false);
       window.scrollTo(0, 0);
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    const stopNav = onNavigate(onRoute);
+    const stopLinks = interceptLinks();
+    return () => {
+      stopNav();
+      stopLinks();
+    };
   }, []);
 
   useEffect(() => {
@@ -87,13 +93,13 @@ export function App() {
       <Ticker />
       <header className="nav">
         <div className="nav-in">
-          <a className="brand" href="#/">
+          <a className="brand" href="/">
             <KipsMark />
             <span>KIPS</span>
           </a>
           <nav className={menu ? "links open" : "links"}>
             {NAV.map((n) => (
-              <a key={n.page} href={`#/${n.page}`} className={active === n.page ? "on" : ""}>
+              <a key={n.page} href={`/${n.page}`} className={active === n.page ? "on" : ""}>
                 {n.label}
               </a>
             ))}
@@ -136,7 +142,7 @@ export function App() {
       {!full && (
         <footer className="foot">
           <div className="foot-in">
-            <a className="brand" href="#/">
+            <a className="brand" href="/">
               <KipsMark />
               <span>KIPS</span>
             </a>

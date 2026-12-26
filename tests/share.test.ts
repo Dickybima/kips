@@ -9,7 +9,7 @@ describe("share page", () => {
     const html = sharePage(T, "Kips", "KIPS", "Your agent works.");
     expect(html).toContain(`<meta property="og:image" content="https://www.trykips.app/api/og?token=${T}">`);
     expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
-    expect(html).toContain(`url=https://www.trykips.app/#/agent/${T}`);
+    expect(html).toContain(`url=https://www.trykips.app/agent/${T}`);
     expect(html).toContain("<title>Kips ($KIPS) on KIPS</title>");
   });
   it("escapes on-chain text so it cannot inject markup", () => {

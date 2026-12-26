@@ -61,7 +61,7 @@ export function AgentPage({ token }: { token: Address }) {
   const shell = (body: React.ReactNode) => (
     <section className="wrap section token-page">
       <p className="label crumbs">
-        <a href="#/explore">← explore</a> <span className="muted">/</span>{" "}
+        <a href="/explore">← explore</a> <span className="muted">/</span>{" "}
         <span className="accent">{meta ? `$${meta.symbol}` : shortAddr(token)}</span>
       </p>
       {body}

@@ -3,7 +3,7 @@ import type { Address } from "viem";
 import { ArrowRight, XLogo } from "../components/Icons";
 import { Corners, PageHead } from "../components/Ui";
 import { TopProfiles } from "../components/TopProfiles";
-import { hashParams } from "../lib/kips/prefill";
+import { routeParams } from "../lib/kips/prefill";
 import { ShareButtons } from "../components/Share";
 import { LIMITS, byteLength, validateLaunchForm } from "../lib/kips/agent";
 import {
@@ -50,12 +50,12 @@ export function Tokenize() {
   // Launch settings are the same for every wallet on Base.
   useEffect(() => setEnv(sharedEnv), [sharedEnv]);
 
-  // A filled-in link (#/tokenize?u=jack) looks the profile up; launching still waits for the person.
+  // A filled-in link (/tokenize?u=jack) looks the profile up; launching still waits for the person.
   const linked = useRef(false);
   useEffect(() => {
     if (linked.current) return;
     linked.current = true;
-    const u = hashParams().get("u");
+    const u = routeParams().get("u");
     if (u) {
       setQuery(u);
       void find(u);
@@ -126,7 +126,7 @@ export function Tokenize() {
       setLaunched(token);
       setLaunches((n) => n + 1);
       log(`$${form.symbol} is live at ${token}`, "ok");
-      log("Open the token page →", "ok", `#/agent/${token}`);
+      log("Open the token page →", "ok", `/agent/${token}`);
     } catch (err) {
       log(`${errMsg(err)}\nNothing was launched.`, "err");
     } finally {
@@ -218,7 +218,7 @@ export function Tokenize() {
 
           {launched ? (
             <div className="chip-row">
-              <a className="btn btn-solid" href={`#/agent/${launched}`}>
+              <a className="btn btn-solid" href={`/agent/${launched}`}>
                 View token <ArrowRight width={14} height={14} />
               </a>
               <button

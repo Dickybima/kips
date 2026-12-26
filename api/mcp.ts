@@ -290,7 +290,7 @@ export function amount(wei: bigint, dp = 6): string {
   return frac ? `${i}.${frac}` : i;
 }
 const pct = (b: bigint | number) => `${(Number(b) / 100).toFixed(2).replace(/\.?0+$/, "")}%`;
-const pageUrl = (token: string) => `${SITE}/#/agent/${token}`;
+const pageUrl = (token: string) => `${SITE}/agent/${token}`;
 const shareUrl = (token: string) => `${SITE}/t/${token}`;
 
 function parseEth(raw: unknown, label: string): bigint {
@@ -348,12 +348,12 @@ async function siteJson<T>(path: string): Promise<T> {
 // ---------------------------------------------------------------------------
 // Links for the prepare_* tools
 
-/** A hash-route link with query parameters, e.g. https://www.trykips.app/#/agent?name=Atlas */
+/** A site link with query parameters, e.g. https://www.trykips.app/agent?name=Atlas */
 export function appLink(page: string, params: Record<string, string | undefined>): string {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, v);
   const qs = q.toString();
-  return `${SITE}/#/${page}${qs ? `?${qs}` : ""}`;
+  return `${SITE}/${page}${qs ? `?${qs}` : ""}`;
 }
 
 const LIMITS = { name: 64, symbol: 16, logo: 512, description: 1500, social: 256 };
@@ -776,7 +776,7 @@ export async function POST(request: Request): Promise<Response> {
 /** No server-to-client stream: this server only answers requests. */
 export function GET(): Response {
   return new Response(
-    JSON.stringify({ name: "KIPS MCP server", transport: "streamable-http", endpoint: `${SITE}/api/mcp`, docs: `${SITE}/#/mcp` }),
+    JSON.stringify({ name: "KIPS MCP server", transport: "streamable-http", endpoint: `${SITE}/api/mcp`, docs: `${SITE}/mcp` }),
     { status: 405, headers: { ...CORS, allow: "POST, OPTIONS", "content-type": "application/json" } },
   );
 }

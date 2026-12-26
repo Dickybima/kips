@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { hashParams } from "../lib/kips/prefill";
+import { routeParams } from "../lib/kips/prefill";
 import { getAddress, isAddress, type Address } from "viem";
 import { ArrowUp, Sparkle } from "../components/Icons";
 import { Label } from "../components/Ui";
@@ -60,8 +60,8 @@ const HELP = [
 export function Terminal() {
   const { account, connect, getClient } = useWallet();
   const [msgs, setMsgs] = useState<Msg[]>([]);
-  // A filled-in link (#/terminal?cmd=...) types the order in; the person still sends and confirms it.
-  const [input, setInput] = useState(() => (hashParams().get("cmd") ?? "").slice(0, 200));
+  // A filled-in link (/terminal?cmd=...) types the order in; the person still sends and confirms it.
+  const [input, setInput] = useState(() => (routeParams().get("cmd") ?? "").slice(0, 200));
   const [busy, setBusy] = useState(false);
   const [order, setOrder] = useState<Order | null>(null);
   const [slippageBps, setSlippageBps] = useState(300n);
@@ -209,7 +209,7 @@ export function Terminal() {
       setOrder(null);
       const bal = await readBalances(o.ref.token, account);
       say("kips", `Done. ${o.side === "buy" ? "Bought" : "Sold"} $${o.ref.symbol} (tx ${shortAddr(hash)}).\nYou now hold ${fmt(bal.tokens)} ${o.ref.symbol} and ${fmt(bal.eth)} ETH.`, "ok");
-      say("kips", `Open the $${o.ref.symbol} page →`, "plain", `#/agent/${o.ref.token}`);
+      say("kips", `Open the $${o.ref.symbol} page →`, "plain", `/agent/${o.ref.token}`);
     } catch (e) {
       say("kips", `${errMsg(e)}\nNothing was traded. Ask for a fresh quote to try again.`, "err");
       setOrder(null);

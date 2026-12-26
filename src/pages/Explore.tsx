@@ -6,6 +6,7 @@ import { safeUrl } from "../lib/kips/agent";
 import { OFFICIAL_TOKEN, isOfficial } from "../lib/kips/official";
 import { errMsg, fmt, pct, shortAddr } from "../lib/format";
 import { publicClient } from "../lib/chain/chain";
+import { navigate } from "../lib/router";
 import { readCardStats, readTokenMeta, scanAgents, type CardStats, type TokenMeta } from "../lib/chain/read";
 
 interface Item {
@@ -142,7 +143,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
               <span className="accent">$</span> ls ~/kips/agents --sort newest
             </p>
           </div>
-          <a className="btn btn-ghost" href="#/explore">
+          <a className="btn btn-ghost" href="/explore">
             Explore all agents <ArrowRight />
           </a>
         </div>
@@ -158,7 +159,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         onSubmit={(e) => {
           e.preventDefault();
           const hit = items.find((i) => i.meta.token.toLowerCase() === q.toLowerCase());
-          if (hit) location.hash = `#/agent/${hit.meta.token}`;
+          if (hit) navigate(`/agent/${hit.meta.token}`);
         }}
       >
         <label className="grep">
@@ -224,7 +225,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
                 : "No KIPS agents in the launches checked so far."}
           </p>
           {!q && (
-            <a className="btn btn-solid" href="#/agent">
+            <a className="btn btn-solid" href="/agent">
               Launch the first one <ArrowRight />
             </a>
           )}
@@ -235,7 +236,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         <div className="center">
           {loading && <span className="muted">checking launches for KIPS agents…</span>}
           {!loading && shown.length > PREVIEW_COUNT && (
-            <a className="btn btn-ghost" href="#/explore">
+            <a className="btn btn-ghost" href="/explore">
               See all {shown.length} agents <ArrowRight />
             </a>
           )}
@@ -305,7 +306,7 @@ function TokenCard({ item, official = false }: { item: Item; official?: boolean 
             <Globe width={14} height={14} /> Website
           </a>
         )}
-        <a className="chip chip-accent" href={`#/agent/${meta.token}`}>
+        <a className="chip chip-accent" href={`/agent/${meta.token}`}>
           Trade <ArrowRight width={14} height={14} />
         </a>
         <CopyButton value={meta.token} label="Copy contract" />

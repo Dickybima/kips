@@ -6,7 +6,7 @@ import { Label } from "../components/Ui";
 import { ShareButtons } from "../components/Share";
 import { validateLaunchForm } from "../lib/kips/agent";
 import { parseIntent, parseQuick } from "../lib/kips/intent";
-import { hashParams, launchPrefill } from "../lib/kips/prefill";
+import { routeParams, launchPrefill } from "../lib/kips/prefill";
 import { STEPS, answerStep, burnShareBps, initialBuyWei, taxBps, toLaunchForm, type Answers } from "../lib/kips/wizard";
 import { errMsg, fmt, launchFeeText, shortAddr } from "../lib/format";
 import { useChainStats } from "../lib/chainStats";
@@ -110,7 +110,7 @@ export function Agent() {
     if (greeted.current) return;
     greeted.current = true;
     pending.current = "name";
-    const prefill = launchPrefill(hashParams());
+    const prefill = launchPrefill(routeParams());
     if (Object.keys(prefill).length > 0) {
       say("kips", "Hi, I'm KIPS. This launch was filled in from a link. Check the preview, then press Launch token: nothing is sent until you approve it in your wallet.");
       nextQuestion(applyFields(prefill));
@@ -201,7 +201,7 @@ export function Agent() {
       setLaunched(token);
       setPhase("done");
       say("kips", `${a.name} is live! $${a.symbol} · ${token}`, "ok");
-      say("kips", "Open the agent page →", "plain", `#/agent/${token}`);
+      say("kips", "Open the agent page →", "plain", `/agent/${token}`);
       say("kips", "Type new to launch another agent.", "dim");
     } catch (err) {
       setPhase("collect");
@@ -503,7 +503,7 @@ export function Agent() {
           <div className="bp-foot">
             {phase === "done" && launched ? (
               <>
-                <a className="btn btn-solid full" href={`#/agent/${launched}`}>
+                <a className="btn btn-solid full" href={`/agent/${launched}`}>
                   View your token
                 </a>
                 <ShareButtons token={launched} symbol={answers.symbol ?? ""} name={answers.name ?? ""} className="chip-row bp-share" />

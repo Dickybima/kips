@@ -134,7 +134,7 @@ export function ProfileRows({ rows, onPick }: { rows: RankedProfile[]; onPick?: 
             <span className="muted small">followers</span>
           </div>
           {r.token ? (
-            <a className="chip chip-accent tp-trade" href={`#/agent/${r.token.token}`} title="Tokenized on KIPS">
+            <a className="chip chip-accent tp-trade" href={`/agent/${r.token.token}`} title="Tokenized on KIPS">
               ${r.token.symbol}
               {r.others > 0 && <span className="muted"> +{r.others}</span>}
             </a>
