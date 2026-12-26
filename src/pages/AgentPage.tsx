@@ -31,6 +31,7 @@ export function AgentPage({ token }: { token: Address }) {
         if (!live) return;
         setPool(p);
         setMeta(m);
+        if (m) document.title = `$${m.symbol} · ${m.name} on KIPS`;
       },
       (e) => live && setError(errMsg(e)),
     );

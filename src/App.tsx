@@ -77,6 +77,17 @@ export function App() {
     };
   }, []);
 
+  // A tab title that says what each page is.
+  useEffect(() => {
+    const SITE_TITLE = "KIPS — Launch a token for your AI agent on Base";
+    if (route.page === "home") document.title = SITE_TITLE;
+    else if (route.page === "token") document.title = "Agent token · KIPS on Base";
+    else {
+      const n = NAV.find((x) => x.page === route.page);
+      document.title = n ? `${n.label} · KIPS — ${n.blurb.replace(/\.$/, "")}` : SITE_TITLE;
+    }
+  }, [route]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
