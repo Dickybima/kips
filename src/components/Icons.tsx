@@ -94,14 +94,7 @@ export const XLogo = (p: SVGProps<SVGSVGElement>) => (
   </svg>
 );
 
-/** The KIPS mark: the same green-on-black badge as the favicon. */
-export const KipsMark = (p: SVGProps<SVGSVGElement>) => (
-  <svg width={30} height={30} viewBox="0 0 32 32" aria-hidden="true" className="kips-mark" {...p}>
-    <rect width="32" height="32" rx="7" fill="#070809" />
-    <g fill="none" stroke="#00c805" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M10 7H7v18h3M22 7h3v18h-3" />
-      <circle cx="16" cy="13" r="3" />
-      <path d="M16 16v4M12.5 23h7" />
-    </g>
-  </svg>
+/** The KIPS mark: the same badge as the favicon (Farcaster purple into Base blue). */
+export const KipsMark = (p: { className?: string; size?: number }) => (
+  <img src="/logo-192.png" width={p.size ?? 30} height={p.size ?? 30} alt="" aria-hidden="true" className={`kips-mark ${p.className ?? ""}`.trim()} />
 );

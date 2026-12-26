@@ -206,13 +206,26 @@ const h = (type: string, style: Record<string, unknown>, ...children: (Node | st
   props: { style: { display: "flex", ...style }, children: children.filter((c) => c !== null && c !== false) },
 });
 
-const C = { bg: "#070809", panel: "#0d0f11", line: "#1f2327", fg: "#e9ecef", muted: "#7d858c", green: "#00c805", fire: "#ff8a2a" };
+// Farcaster purple into Base blue, as in the KIPS logo.
+const C = { bg: "#070809", panel: "#0d0f11", line: "#1f2327", fg: "#e9ecef", muted: "#7d858c", accent: "#7b8cff", purple: "#a98bf0", blue: "#3d7bff", fire: "#ff8a2a" };
 
-const MARK =
-  "data:image/svg+xml;base64," +
-  btoa(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#070809"/><g fill="none" stroke="#00c805" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 7H7v18h3M22 7h3v18h-3"/><circle cx="16" cy="13" r="3"/><path d="M16 16v4M12.5 23h7"/></g></svg>',
-  );
+let mark: Promise<string> | null = null;
+/** The KIPS logo, from the site, as a data URL. */
+function loadMark(): Promise<string> {
+  mark ??= fetch(`${SITE}/logo-192.png`)
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`logo ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return `data:image/png;base64,${btoa(bin)}`;
+    })
+    .catch((e) => {
+      mark = null;
+      throw e;
+    });
+  return mark;
+}
 
 function stat(label: string, value: string, color = C.fg, first = false): Node {
   return h(
@@ -223,14 +236,14 @@ function stat(label: string, value: string, color = C.fg, first = false): Node {
   );
 }
 
-export function card(d: CardData, logo: string | null): Node {
+export function card(d: CardData, logo: string | null, markSrc: string | null = null): Node {
   const initials = d.symbol.slice(0, 2).toUpperCase();
   return h(
     "div",
     {
       width: 1200,
       height: 630,
-      background: `radial-gradient(ellipse 70% 80% at 85% 20%, #0b2a0d 0%, ${C.bg} 60%)`,
+      background: `radial-gradient(ellipse 60% 70% at 88% 12%, #1a1550 0%, ${C.bg} 62%)`,
       color: C.fg,
       fontFamily: "JetBrains Mono",
     },
@@ -244,12 +257,14 @@ export function card(d: CardData, logo: string | null): Node {
       h(
         "div",
         { display: "flex", alignItems: "center", gap: 16 },
-        { type: "img", props: { src: MARK, width: 52, height: 52, style: { borderRadius: 12, border: `1px solid ${C.line}` } } },
+        markSrc
+          ? { type: "img", props: { src: markSrc, width: 52, height: 52, style: { borderRadius: 12, border: `1px solid ${C.line}` } } }
+          : h("div", { width: 52, height: 52, borderRadius: 12, backgroundImage: `linear-gradient(135deg, ${C.purple}, ${C.blue})` }),
         h("div", { fontSize: 28, fontWeight: 700, letterSpacing: 8 }, "KIPS"),
       ),
       h(
         "div",
-        { display: "flex", fontSize: 18, letterSpacing: 3, color: C.green, border: `1px solid ${C.green}`, padding: "8px 16px", borderRadius: 6 },
+        { display: "flex", fontSize: 18, letterSpacing: 3, color: C.purple, border: `1px solid ${C.purple}`, padding: "8px 16px", borderRadius: 6 },
         d.badge,
       ),
     ),
@@ -268,7 +283,7 @@ export function card(d: CardData, logo: string | null): Node {
         "div",
         { display: "flex", flexDirection: "column", gap: 10, flex: 1, minWidth: 0 },
         h("div", { fontSize: 64, fontWeight: 700, lineHeight: 1.05 }, clip(d.name, 22)),
-        h("div", { fontSize: 36, color: C.green, fontWeight: 700 }, `$${clip(d.symbol, 16)}`),
+        h("div", { fontSize: 36, color: C.accent, fontWeight: 700 }, `$${clip(d.symbol, 16)}`),
         d.about ? h("div", { fontSize: 24, color: C.muted, lineHeight: 1.4, marginTop: 6 }, clip(d.about, 110)) : null,
       ),
     ),
@@ -301,8 +316,8 @@ export async function GET(request: Request): Promise<Response> {
     return new Response("Base could not be read.", { status: 502, headers: { "cache-control": "no-store" } });
   }
   if (!data) return new Response("Unknown token.", { status: 404 });
-  const [font, logo] = await Promise.all([loadFonts(), logoData(data.logo)]);
-  const png = await render(card(data, logo), font).catch(async () => render(card(data, null), font));
+  const [font, logo, markSrc] = await Promise.all([loadFonts(), logoData(data.logo), loadMark().catch(() => null)]);
+  const png = await render(card(data, logo, markSrc), font).catch(async () => render(card(data, null, markSrc), font));
   return new Response(new Blob([png as BlobPart], { type: "image/png" }), {
     headers: { "content-type": "image/png", "cache-control": "public, max-age=300, s-maxage=600, stale-while-revalidate=86400" },
   });

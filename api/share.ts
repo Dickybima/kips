@@ -55,7 +55,7 @@ export function sharePage(token: Address, name: string, symbol: string, about: s
 <meta name="twitter:image" content="${esc(image)}">
 <meta http-equiv="refresh" content="0; url=${esc(page)}">
 <link rel="canonical" href="${esc(page)}">
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070809;color:#e9ecef;font:16px ui-monospace,monospace}a{color:#00c805}</style>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070809;color:#e9ecef;font:16px ui-monospace,monospace}a{color:#7b8cff}</style>
 </head>
 <body>
 <p>Opening <a href="${esc(page)}">${esc(title)}</a>…</p>
