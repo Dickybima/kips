@@ -612,3 +612,39 @@ ul.note { padding-left: 28px; }
   .mcp-grid { grid-template-columns: 1fr; }
   .mcp-tools > div { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* ---------- animated logo at the centre of the Home rings ---------- */
+.hero-mark { width: clamp(104px, 12vw, 140px); aspect-ratio: 1; margin: 0 auto 26px; perspective: 700px; }
+.hero-mark-float { width: 100%; height: 100%; animation: mark-float 6.5s ease-in-out infinite; }
+.hero-mark-tilt {
+  position: relative; width: 100%; height: 100%; transform-style: preserve-3d;
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.hero-mark img { position: relative; display: block; width: 100%; height: 100%; animation: mark-breathe 5s ease-in-out infinite; }
+.hero-mark-glow {
+  position: absolute; inset: -38%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent-2) 30%, transparent) 0%, color-mix(in srgb, var(--accent-3) 16%, transparent) 38%, transparent 64%);
+  filter: blur(12px); animation: mark-pulse 5s ease-in-out infinite;
+}
+.hero-mark-sweep {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat;
+  background-size: 300% 100%; background-position: 160% 0;
+  -webkit-mask: url(/logo-mark.png) center / contain no-repeat; mask: url(/logo-mark.png) center / contain no-repeat;
+  animation: mark-sweep 6s ease-in-out infinite 1.2s;
+}
+@keyframes mark-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes mark-breathe {
+  0%, 100% { filter: drop-shadow(0 0 6px rgba(133, 93, 205, 0.7)) drop-shadow(0 0 22px rgba(133, 93, 205, 0.3)); }
+  50% { filter: drop-shadow(0 0 6px rgba(61, 123, 255, 0.75)) drop-shadow(0 0 26px rgba(0, 82, 255, 0.35)); }
+}
+@keyframes mark-pulse { 0%, 100% { opacity: 0.55; transform: scale(0.94); } 50% { opacity: 0.95; transform: scale(1.06); } }
+@keyframes mark-sweep { 0%, 55% { background-position: 160% 0; } 85%, 100% { background-position: -60% 0; } }
+:root[data-theme="light"] .hero-mark img { animation: none; filter: drop-shadow(0 6px 18px rgba(75, 79, 216, 0.25)); }
+:root[data-theme="light"] .hero-mark-sweep { display: none; }
+@media (max-width: 640px) { .hero-mark { width: 92px; margin-bottom: 20px; } }
+@media (prefers-reduced-motion: reduce) {
+  .hero-mark-float, .hero-mark img, .hero-mark-glow, .hero-mark-sweep { animation: none; }
+  .hero-mark-sweep { display: none; }
+  .hero-mark-tilt { transform: none; }
+}

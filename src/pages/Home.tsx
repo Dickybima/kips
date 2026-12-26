@@ -1,5 +1,6 @@
 import { AsciiField } from "../components/AsciiField";
 import { ArrowRight } from "../components/Icons";
+import { HeroMark } from "../components/HeroMark";
 import { useChainStats } from "../lib/chainStats";
 import { Explore } from "./Explore";
 import { fmt } from "../lib/format";
@@ -15,6 +16,7 @@ export function Home() {
         </div>
         <AsciiField rings={6} />
         <div className="hero-copy">
+          <HeroMark />
           <h1 className="rise" style={{ animationDelay: "90ms" }}>
             Your agent works.
             <br />
