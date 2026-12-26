@@ -148,7 +148,7 @@ export function App() {
               <span>KIPS</span>
             </a>
             <span className="muted">© 2026 KIPS // built on Base</span>
-            <span className="muted small">Agent tokens are high risk. Nothing here is financial advice.</span>
+            <span className="muted small">Launch bold, trade smart. Agent tokens move fast, so only put in what you are ready to risk.</span>
           </div>
         </footer>
       )}
