@@ -22,15 +22,16 @@ import { Mcp } from "./pages/Mcp";
 type Page = "home" | "features" | "how-it-works" | "agent" | "tokenize" | "explore" | "terminal" | "network" | "mcp";
 type Route = { page: Page } | { page: "token"; token: Address };
 
-export const NAV: { page: Page; label: string; blurb: string }[] = [
+/** Menu entries. `hidden` keeps a page out of the menu for now; its address still opens it. */
+export const NAV: { page: Page; label: string; blurb: string; hidden?: boolean }[] = [
   { page: "features", label: "Features", blurb: "What KIPS handles for every agent you launch." },
   { page: "how-it-works", label: "How it works", blurb: "Four steps from an idea to a live token." },
   { page: "agent", label: "Kips", blurb: "Talk to KIPS and launch an agent token." },
-  { page: "tokenize", label: "Tokenize X", blurb: "Turn any X profile into a token." },
+  { page: "tokenize", label: "Tokenize X", blurb: "Turn any X profile into a token.", hidden: true },
   { page: "explore", label: "Explore", blurb: "Every agent launched with KIPS." },
   { page: "terminal", label: "Terminal", blurb: "Buy and sell agent tokens by chat." },
-  { page: "network", label: "Network", blurb: "Live Base stats and contracts." },
-  { page: "mcp", label: "MCP", blurb: "Use KIPS from Claude, Cursor and other AI agents." },
+  { page: "network", label: "Network", blurb: "Live Base stats and contracts.", hidden: true },
+  { page: "mcp", label: "MCP", blurb: "Use KIPS from Claude, Cursor and other AI agents.", hidden: true },
 ];
 
 /** Reads the page from a clean path: "/explore", "/agent/0x...", "/agent?name=Atlas". */
@@ -98,7 +99,7 @@ export function App() {
             <span>KIPS</span>
           </a>
           <nav className={menu ? "links open" : "links"}>
-            {NAV.map((n) => (
+            {NAV.filter((n) => !n.hidden).map((n) => (
               <a key={n.page} href={`/${n.page}`} className={active === n.page ? "on" : ""}>
                 {n.label}
               </a>
