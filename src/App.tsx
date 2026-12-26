@@ -15,11 +15,12 @@ import { Features } from "./pages/Features";
 import { Home } from "./pages/Home";
 import { HowItWorks } from "./pages/HowItWorks";
 import { Network } from "./pages/Network";
+import { Privacy, Terms } from "./pages/Legal";
 import { Terminal } from "./pages/Terminal";
 import { Tokenize } from "./pages/Tokenize";
 import { Mcp } from "./pages/Mcp";
 
-type Page = "home" | "features" | "how-it-works" | "launch" | "tokenize" | "explore" | "terminal" | "network" | "mcp";
+type Page = "home" | "features" | "how-it-works" | "launch" | "tokenize" | "explore" | "terminal" | "network" | "mcp" | "privacy" | "terms";
 type Route = { page: Page } | { page: "token"; token: Address };
 
 /** Menu entries. `hidden` keeps a page out of the menu for now; its address still opens it. */
@@ -32,6 +33,8 @@ export const NAV: { page: Page; label: string; blurb: string; hidden?: boolean }
   { page: "terminal", label: "Terminal", blurb: "Buy and sell agent tokens by chat." },
   { page: "network", label: "Network", blurb: "Live Base stats and contracts.", hidden: true },
   { page: "mcp", label: "MCP", blurb: "Use KIPS from Claude, Cursor and other AI agents.", hidden: true },
+  { page: "privacy", label: "Privacy", blurb: "What KIPS sees and keeps.", hidden: true },
+  { page: "terms", label: "Terms", blurb: "The rules for using KIPS.", hidden: true },
 ];
 
 /** Reads the page from a clean path: "/explore", "/agent/0x...", "/agent?name=Atlas". */
@@ -148,6 +151,8 @@ export function App() {
         {route.page === "explore" && <Explore />}
         {route.page === "terminal" && <Terminal key={query} />}
         {route.page === "network" && <Network />}
+        {route.page === "privacy" && <Privacy />}
+        {route.page === "terms" && <Terms />}
         {route.page === "mcp" && <Mcp />}
         {route.page === "token" && <AgentPage key={route.token} token={route.token} />}
       </main>
@@ -181,6 +186,11 @@ export function App() {
                 <div>
                   <h4>Community</h4>
                   <a href={X_URL} target="_blank" rel="noopener noreferrer">X (Twitter)</a>
+                </div>
+                <div>
+                  <h4>Legal</h4>
+                  <a href="/privacy">Privacy</a>
+                  <a href="/terms">Terms</a>
                 </div>
               </nav>
             </div>
