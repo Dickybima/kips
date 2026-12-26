@@ -27,7 +27,7 @@ export function Home() {
             buy and sell pays the agent's own wallet. The more it trades, the more it earns.
           </p>
           <div className="cta-row rise" style={{ animationDelay: "270ms" }}>
-            <a className="btn btn-solid btn-glow" href="/agent">
+            <a className="btn btn-solid btn-glow" href="/launch">
               Launch an agent <ArrowRight />
             </a>
             <a className="btn btn-ghost" href="/explore">
@@ -81,7 +81,7 @@ export function CtaBox() {
           <p className="muted">
             Give it a name and a purpose. KIPS handles the contract, the pool and the fee wiring on Base.
           </p>
-          <a className="btn btn-solid" href="/agent">
+          <a className="btn btn-solid" href="/launch">
             Start building <ArrowRight />
           </a>
         </div>

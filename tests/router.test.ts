@@ -10,9 +10,10 @@ describe("clean URLs", () => {
   it("reads pages from clean paths", () => {
     expect(parseRoute("/")).toEqual({ page: "home" });
     expect(parseRoute("/explore")).toEqual({ page: "explore" });
-    expect(parseRoute("/agent")).toEqual({ page: "agent" });
-    expect(parseRoute("/agent?name=Atlas&ticker=ATLAS")).toEqual({ page: "agent" });
-    expect(parseRoute("/kips")).toEqual({ page: "agent" });
+    expect(parseRoute("/launch")).toEqual({ page: "launch" });
+    expect(parseRoute("/agent")).toEqual({ page: "launch" });
+    expect(parseRoute("/launch?name=Atlas&ticker=ATLAS")).toEqual({ page: "launch" });
+    expect(parseRoute("/kips")).toEqual({ page: "launch" });
     expect(parseRoute("/agent/0x0fc67Ea8854b23c4D40854E1455eF8871aeeCccc")).toEqual({
       page: "token",
       token: "0x0fc67Ea8854b23c4D40854E1455eF8871aeeCccc",

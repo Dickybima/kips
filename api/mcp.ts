@@ -348,7 +348,7 @@ async function siteJson<T>(path: string): Promise<T> {
 // ---------------------------------------------------------------------------
 // Links for the prepare_* tools
 
-/** A site link with query parameters, e.g. https://www.trykips.app/agent?name=Atlas */
+/** A site link with query parameters, e.g. https://www.trykips.app/launch?name=Atlas */
 export function appLink(page: string, params: Record<string, string | undefined>): string {
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") q.set(k, v);
@@ -634,7 +634,7 @@ export const TOOLS: Tool[] = [
         burn: burn !== undefined ? String(burn) : undefined,
       };
       return {
-        link: appLink("agent", params),
+        link: appLink("launch", params),
         prefilled: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined)),
         next: "Open the link: KIPS shows the token preview. Press Launch token and approve in the wallet. Nothing is sent until then.",
       };

@@ -1,5 +1,5 @@
 // Filled-in links, e.g. from the KIPS MCP server or a shared link:
-//   /agent?name=Atlas&ticker=ATLAS&about=...   the launch form
+//   /launch?name=Atlas&ticker=ATLAS&about=...  the launch form
 //   /terminal?cmd=swap 0.01 eth to atlas       a Terminal order, typed in
 //   /tokenize?u=jack                           an X profile, looked up
 // Nothing runs on its own: every launch and trade still waits for the person.

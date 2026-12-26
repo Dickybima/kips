@@ -48,7 +48,7 @@ describe("prepare tools", () => {
       params: { name: "prepare_launch", arguments: { name: "Atlas & Co", ticker: "$atlas", description: "Trades momentum", x: "@atlas", initial_buy_eth: "0.01", tax_pct: 2, burn_pct: 25 } },
     });
     const link = (r?.result as { structuredContent: { link: string } }).structuredContent.link;
-    expect(link.startsWith("https://www.trykips.app/agent?")).toBe(true);
+    expect(link.startsWith("https://www.trykips.app/launch?")).toBe(true);
     expect(launchPrefill(routeParams(link))).toEqual({
       name: "Atlas & Co", symbol: "ATLAS", about: "Trades momentum", twitter: "https://x.com/atlas", buy: "0.01", tax: "2", burn: "25",
     });

@@ -225,7 +225,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
                 : "No KIPS agents in the launches checked so far."}
           </p>
           {!q && (
-            <a className="btn btn-solid" href="/agent">
+            <a className="btn btn-solid" href="/launch">
               Launch the first one <ArrowRight />
             </a>
           )}
