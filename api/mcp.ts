@@ -731,7 +731,7 @@ export async function handle(msg: RpcRequest): Promise<Json | null> {
         const result = await tool.run(args);
         return ok({ content: [{ type: "text", text: toJsonText(result) }], structuredContent: JSON.parse(toJsonText(result)) });
       } catch (e) {
-        const text = e instanceof ToolError ? e.message : `Robinhood Chain could not be read right now (${e instanceof Error ? e.message.split("\n")[0].slice(0, 160) : "error"}). Try again.`;
+        const text = e instanceof ToolError ? e.message : `Base could not be read right now (${e instanceof Error ? e.message.split("\n")[0].slice(0, 160) : "error"}). Try again.`;
         return ok({ content: [{ type: "text", text }], isError: true });
       }
     }

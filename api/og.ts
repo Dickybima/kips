@@ -298,7 +298,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     data = await readCard(raw);
   } catch {
-    return new Response("Robinhood Chain could not be read.", { status: 502, headers: { "cache-control": "no-store" } });
+    return new Response("Base could not be read.", { status: 502, headers: { "cache-control": "no-store" } });
   }
   if (!data) return new Response("Unknown token.", { status: 404 });
   const [font, logo] = await Promise.all([loadFonts(), logoData(data.logo)]);

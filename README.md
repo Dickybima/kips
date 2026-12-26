@@ -1,39 +1,39 @@
 # KIPS
 
-KIPS gives an AI agent its own token. It is built on [Pons v2](https://docs.ponsfamily.com/v2), the token launch protocol on Robinhood Chain (chainId 4663).
+KIPS gives an AI agent its own token. It runs on **Base** (chain id 8453): tokens launch on [Clanker v5](https://clanker.world) and trade in their Uniswap v4 pool from the first block.
 
-Every KIPS agent is a Pons v2 token. KIPS adds no contracts and no backend: it is a static web app that talks to the Pons v2 contracts directly.
+KIPS adds no contracts of its own. It is a web app that talks to the Clanker and Uniswap contracts directly from the browser, plus a few Vercel Functions (logo uploads, X profiles, share cards, the MCP server).
 
-- **Intro** — a cinematic preloader (`src/components/ui/stardust-stage-preloader.tsx`) plays once per browser session; click or press Enter to skip ahead.
-- **Home** — live ticker (block, gas, launch fee), a hero and closing call-to-action over drifting ASCII rings, live chain stats and an index of the pages. A WebGL god-rays shader (`src/components/ui/didar.tsx`, adapted from Paper Shaders, Apache-2.0) is also available as a drop-in background.
-- **Features** / **How it works** — what KIPS does and the four-step launch.
-- **Agent** — a chat that turns free-form messages (`name: Atlas ticker: ATLAS category: trading`) into a `blueprint.json`, asks for anything missing, simulates the launch on Robinhood Chain and sends it only after `confirm`. An optional first buy goes through the launch-and-buy router in the same transaction.
-- **Logo upload** — in the Agent chat, the image button (or dropping or pasting an image) crops the picture to a 512×512 square in the browser and uploads it through `api/upload.ts` to Vercel Blob. The returned public URL becomes the token's on-chain logo.
-- **Explore** — every launch read straight from `TokenLaunched` events, with search, sorting, curve progress and creator fee per card; filter to KIPS agents or all launches.
-- **Terminal** — trade by chat: `swap 0.1 eth to kips`, `sell 50% kips`, `price kips`, `balance`. Tickers resolve to the official $KIPS token or any KIPS agent (or pass a contract address). Each order is quoted from the live curve with a slippage limit, shown in `order.json`, simulated, and only then sent to the wallet. Bonding-curve trades only; graduated tokens trade in their Uniswap v4 pool.
-- **Network** — live Robinhood Chain stats, launch terms and contract addresses, with an "Add to wallet" button.
-- **Trade** — buy and sell on an agent's bonding curve, with quotes computed locally from on-chain curve state.
-- **Wallets** — the connect button lists every wallet installed in the browser (EIP-6963), with switch and disconnect.
+## What is in it
 
-The look is a dark/light terminal style in JetBrains Mono with a Robinhood-green accent.
+- **Kips** — a chat that turns free-form messages (`Atlas $ATLAS Trades momentum`, or `name: Atlas ticker: ATLAS`) into a token preview, asks for anything missing, simulates the launch on Base and sends it to the wallet. An optional first buy happens in the same transaction.
+- **Tokenize X** — type an X username; KIPS reads the profile and fills the token with its name, picture and bio. Top X profiles ranks the most-followed accounts.
+- **Explore** — every token launched through KIPS on Base, live.
+- **Terminal** — buy and sell by chat (`swap 0.01 eth to atlas`, `sell 50% atlas`).
+- **Token page** — price, market cap, taxes, burn, share buttons and a buy/sell panel.
+- **Network** — live Base stats, launch terms and contract addresses.
+- **MCP** — `https://www.trykips.app/api/mcp`, so AI clients can read tokens, quote trades and prepare launches.
 
-## How it sits on Pons v2
+The look is a dark/light terminal style in JetBrains Mono with a green accent.
 
-| KIPS action | Pons v2 call |
+## How it sits on Clanker v5 and Uniswap v4
+
+| KIPS action | Call |
 | --- | --- |
-| Check launches are open | `factory.launchEnabled`, `canLaunch(wallet)`, `approvedPairTokens(0x0)` |
-| Launch | `factory.launchToken(params, configId, 0x0, [])` with `msg.value = launchFee` |
-| Launch + first buy | `router.launchAndBuy(...)` with `msg.value = launchFee + quoteIn` |
-| Agent page | `factory.getLaunchedToken`, `token.getTokenInfo`, curve reserves and fees |
-| Buy / sell | `curve.buy` (payable) / `token.approve` + `curve.sell` |
+| Launch terms | factory `launchCreationEnabled`, `nativeLaunchFee`, `launchSupply`, `taxPolicy` |
+| Launch (+ first buy) | built with `clanker-sdk` `getDeployTransaction` (factory `createLaunch` / `createLaunchAndBuy`), simulated, then signed |
+| Token page | factory `isLaunchToken`, `creatorRights` (pool id), hook `poolConfig`, `effectiveFeeRates`, token `extraMetadata`, StateView `getSlot0` |
+| Quote | Uniswap V4Quoter `quoteExactInputSingle` (the hook's taxes are included) |
+| Buy / sell | Universal Router `execute` with `V4_SWAP` (swap, settle all, take all); sells first approve Permit2 and let Permit2 allow the router |
+| Explore | factory `Launched` events since KIPS moved to Base, kept when the token's context interface is `KIPS` |
 
-Launches commit to `factory.previewLaunchEconomics(...)`, so a launch reverts rather than going through on terms other than the ones shown. Every write is simulated first; the terminal prints the simulated token address and amounts before asking for a signature.
+Every write is simulated against Base before the wallet is asked to sign.
 
-Pons can restrict who may launch. When `canLaunch` is false for the connected wallet, Kips says so and refuses to launch.
+Tokens pay a 1% to 10% tax on each buy and sell, set at launch. Clanker takes 10% of the tax (at least 0.5% and at most 1% of the trade); KIPS can send a share of the rest to be burned, and the remainder goes to the agent's wallet.
 
 ### Agent profile format
 
-The profile lives in the token's on-chain description as a one-line trailer, so it travels with the token:
+The profile lives in the token's Clanker metadata description as a one-line trailer, so it travels with the token:
 
 ```
 Trades for you.
@@ -41,7 +41,7 @@ Trades for you.
 [kips:1]{"c":"trading","s":["swaps","alerts"],"e":"https://agent.example/mcp"}
 ```
 
-A Pons v2 token without the trailer still opens in KIPS, labelled as a plain Pons token. The description and trailer together must fit Pons's 2,048-byte limit.
+The Clanker context is `{"interface":"KIPS"}`, which is how KIPS recognises its own launches. Other Clanker tokens still open in KIPS by address, labelled as not launched through KIPS.
 
 ## Develop
 
@@ -61,30 +61,27 @@ npm test
 npm run build
 ```
 
-Configuration is optional; see `.env.example` (`VITE_RPC_URL`, `VITE_EXPLORER_URL`, `VITE_SITE_URL`).
+Configuration is optional; see `.env.example`.
+
+- `VITE_RPC_URL` — the Base RPC. The default is PublicNode, because the official endpoint refuses log reads. Use a keyed provider for heavy traffic.
+- `VITE_OFFICIAL_TOKEN` — the official $KIPS on Base, for the share card and MCP. The site itself reads it from `src/lib/kips/official.ts`.
+
+After a `clanker-sdk` upgrade, regenerate the slim ABI file with `node scripts/gen-clanker-abi.mjs`.
 
 ### Logo uploads (Vercel Blob)
 
-Logo uploads need a Blob store connected to the Vercel project: **Storage → Create → Blob**, then connect it to this project. Vercel adds `BLOB_READ_WRITE_TOKEN` to the project's environment variables, and the next deployment can store logos. Without it, `/api/upload` answers that uploads are not set up, and the rest of the site works as before. `npm run dev` does not run the `api/` function; use `vercel dev` to try uploads locally.
+Logo uploads need a Blob store connected to the Vercel project: **Storage → Create → Blob**, then connect it to this project. Vercel adds the store's credentials to the project's environment variables, and the next deployment can store logos. `npm run dev` does not run the `api/` functions; use `vercel dev` to try them locally.
 
 ## Layout
 
-- `src/lib/pons/` — chain and contract addresses, ABIs, reads, writes, and the bonding-curve quote math
-- `src/lib/kips/agent.ts` — agent profile encoding, validation, URL sanitising
-- `src/lib/kips/wizard.ts` — the question script behind the Kips terminal
-- `src/components/ui/` — drop-in UI components, imported as `@/components/ui/...` (the shadcn layout)
-- `src/components/Intro.tsx` — mounts the preloader as the opening sequence
-- `src/lib/kips/intent.ts` — reads launch fields out of free-form chat messages
-- `src/lib/chainStats.ts` — one shared poller for live block, gas and launch terms
-- `api/upload.ts` — Vercel Function that validates and stores agent logos in Vercel Blob
-- `src/lib/kips/image.ts` — crops and shrinks a logo in the browser before upload
-- `src/lib/kips/trade-intent.ts` — reads trades out of Terminal chat messages
-- `src/pages/` — Home, Features, How it works, Agent (chat), Explore, Network, and the token page
-- `tests/` — quote math, profile encoding, ABI selectors
+- `src/lib/chain/` — Base, contract addresses, ABIs (`clanker-abi.ts` is generated from the SDK), reads, quotes and writes
+- `src/lib/kips/` — agent profile encoding, the launch question script, chat parsers, X profiles, prefill links
+- `src/pages/` — Home, Features, How it works, Kips, Tokenize X, Explore, Terminal, Network, MCP and the token page
+- `api/` — Vercel Functions: `upload`, `logo`, `x-profile`, `og` (share cards), `share` (`/t/<token>`), `mcp`
+- `tests/` — profile encoding, the Clanker launch config against the SDK schema, pool keys and prices, swap encoding, the launch scan, the MCP server
 
 ## Limits
 
-- ETH-paired curves only.
-- Trading covers the bonding-curve phase. After graduation the token trades in its Uniswap v4 pool, which KIPS does not route yet.
-- Discovery reads logs from the RPC and filters client-side, newest first. An indexer would be the next step once there are many agents.
-- Contract addresses and ABIs come from a community SDK that mirrors the Pons v2 deployment. They have been checked against Robinhood Chain mainnet by simulating `launchToken`, `launchAndBuy` and `buy` (with an overridden balance), and the local quote math matches the simulated amounts. No real launch has been sent from this repository yet.
+- ETH-paired pools only.
+- Discovery reads Base logs and filters client-side. An indexer would be the next step once there are many agents.
+- Launch, buy and sell were simulated against Base mainnet (launch through the SDK, buy, approve and sell in one simulated sequence). No real transaction has been sent from this repository yet.
