@@ -155,12 +155,47 @@ export function App() {
       {!full && (
         <footer className="foot">
           <div className="foot-in">
-            <a className="brand" href="/">
-              <KipsMark />
-              <span>KIPS</span>
-            </a>
-            <span className="muted">© 2026 KIPS // built on Base</span>
-            <span className="muted small">Launch bold, trade smart. Agent tokens move fast, so only put in what you are ready to risk.</span>
+            <div className="foot-top">
+              <div className="foot-about">
+                <a className="brand" href="/">
+                  <KipsMark />
+                  <span>KIPS</span>
+                </a>
+                <p>Launch a token for your AI agent on Base in one message. A tax on every trade pays the agent, and your wallet signs every transaction.</p>
+                <a className="foot-x" href={X_URL} target="_blank" rel="noopener noreferrer">
+                  <XLogo width={14} height={14} /> @trykips
+                </a>
+              </div>
+              <nav className="foot-cols" aria-label="Footer">
+                <div>
+                  <h4>Product</h4>
+                  <a href="/launch">Launch</a>
+                  <a href="/explore">Explore</a>
+                  <a href="/terminal">Terminal</a>
+                </div>
+                <div>
+                  <h4>Learn</h4>
+                  <a href="/features">Features</a>
+                  <a href="/how-it-works">How it works</a>
+                </div>
+                <div>
+                  <h4>Community</h4>
+                  <a href={X_URL} target="_blank" rel="noopener noreferrer">X (Twitter)</a>
+                </div>
+              </nav>
+            </div>
+            <div className="foot-bottom">
+              <p>
+                KIPS is a non-custodial interface to the Clanker launchpad and Uniswap v4 on Base. Launch bold, trade smart:
+                agent tokens move fast, so only put in what you are ready to risk. Nothing here is an endorsement.
+              </p>
+              <div className="foot-legal">
+                <span>© 2026 KIPS</span>
+                <a className="icon-btn" href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="KIPS on X">
+                  <XLogo width={16} height={16} />
+                </a>
+              </div>
+            </div>
           </div>
         </footer>
       )}
