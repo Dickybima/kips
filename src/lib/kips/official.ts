@@ -1,9 +1,10 @@
 import type { Address } from "viem";
 
 /**
- * The official $KIPS token on Base (a Clanker v5 token), featured at the top of
- * Explore, first in the Terminal, and marked OFFICIAL on share cards and in MCP.
+ * The official $KIPS token on Base, featured at the top of Explore and in the
+ * Terminal. KIPS moved to Base before relaunching $KIPS there, so this is
+ * empty for now: put the Base contract address here once $KIPS is live.
  */
-export const OFFICIAL_TOKEN = "0x03fDE0DCDE658Fb1b2862aE4f8f521140208cccc" as Address | null;
+export const OFFICIAL_TOKEN = null as Address | null;
 
 export const isOfficial = (token: string) => OFFICIAL_TOKEN !== null && token.toLowerCase() === OFFICIAL_TOKEN.toLowerCase();

@@ -18,8 +18,7 @@ const FACTORY: Address = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
 const HOOK: Address = "0x5E320eA6278107968C119942E57d876c5F922AcC";
 const STATE_VIEW: Address = "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71";
 /** The official $KIPS on Base; empty until it launches there. */
-// The official $KIPS on Base; VITE_OFFICIAL_TOKEN can override it.
-const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "0x03fDE0DCDE658Fb1b2862aE4f8f521140208cccc").toLowerCase();
+const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
 const WAD = 10n ** 18n;
 const INITIAL_SUPPLY = 1_000_000_000n * WAD;
