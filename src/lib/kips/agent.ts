@@ -1,6 +1,6 @@
-// kips stores an agent's profile inside the token's on-chain description (the
-// Clanker metadata) as a one-line trailer, so an agent is fully described by its token
-// and needs no extra contract or backend:
+// The agent profile helpers. On X Layer the profile is stored in the token's
+// metadata file (see meta.ts); this older one-line trailer format is still
+// read when a description carries it:
 //
 //   <human readable description>
 //

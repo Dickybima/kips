@@ -1,9 +1,8 @@
 import type { Address } from "viem";
 
 /**
- * The official $KIPS token on Base, featured at the top of Explore and in the
- * Terminal. KIPS moved to Base before relaunching $KIPS there, so this is
- * empty for now: put the Base contract address here once $KIPS is live.
+ * The official $KIPS token on X Layer, featured at the top of Explore and in
+ * the Terminal. Empty for now: put its X Layer contract address here once it is live.
  */
 export const OFFICIAL_TOKEN = null as Address | null;
 

@@ -8,15 +8,23 @@ import { createPublicClient, http, isAddress, parseAbi, type Address } from "vie
 
 declare const process: { env: Record<string, string | undefined> };
 
-const RPC = process.env.VITE_RPC_URL || "https://base-rpc.publicnode.com";
+const RPC = process.env.VITE_RPC_URL || "https://rpc.xlayer.tech";
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
-const KIPS_TAG = "[kips:1]";
 const client = createPublicClient({ transport: http(RPC, { batch: true, retryCount: 2 }) });
-const tokenAbi = parseAbi([
-  "function name() view returns (string)",
-  "function symbol() view returns (string)",
-  "function extraMetadata(string metadataKey) view returns (string metadataValue)",
-]);
+const tokenAbi = parseAbi(["function name() view returns (string)", "function symbol() view returns (string)"]);
+
+/** The description KIPS stored for a token it launched, if any. */
+async function kipsDescription(token: string): Promise<string> {
+  try {
+    const res = await fetch(`${SITE}/api/registry`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return "";
+    const { tokens } = (await res.json()) as { tokens?: { token: string; meta?: { description?: unknown } | null }[] };
+    const d = tokens?.find((e) => e.token.toLowerCase() === token.toLowerCase())?.meta?.description;
+    return typeof d === "string" ? d : "";
+  } catch {
+    return "";
+  }
+}
 
 /** Escapes text for HTML text and double-quoted attributes. */
 export function esc(s: string): string {
@@ -32,7 +40,7 @@ export function sharePage(token: Address, name: string, symbol: string, about: s
   const page = `${SITE}/agent/${token}`;
   const image = `${SITE}/api/og?token=${token}`;
   const title = `${oneLine(name, 60)} ($${oneLine(symbol, 16)}) on KIPS`;
-  const description = oneLine(about, 200) || `Trade $${oneLine(symbol, 16)} on Base with KIPS.`;
+  const description = oneLine(about, 200) || `Trade $${oneLine(symbol, 16)} on X Layer with KIPS.`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -71,21 +79,12 @@ export async function GET(request: Request): Promise<Response> {
   let name = "", symbol = "", about = "";
   try {
     const t = { address: raw, abi: tokenAbi } as const;
-    const [n, s, metadata] = await Promise.all([
+    const [n, s, description] = await Promise.all([
       client.readContract({ ...t, functionName: "name" }),
       client.readContract({ ...t, functionName: "symbol" }),
-      client.readContract({ ...t, functionName: "extraMetadata", args: ["metadata"] }).catch(() => ""),
+      kipsDescription(raw),
     ]);
-    // Clanker keeps the description in the "metadata" JSON.
-    let description = "";
-    try {
-      const m = JSON.parse(metadata) as { description?: unknown };
-      if (typeof m.description === "string") description = m.description;
-    } catch {
-      // no description
-    }
-    const at = description.lastIndexOf(KIPS_TAG);
-    [name, symbol, about] = [n, s, at === -1 ? description : description.slice(0, at)];
+    [name, symbol, about] = [n, s, description];
   } catch {
     // Not a token (or the chain is unreachable): still send people to the page.
     return Response.redirect(`${SITE}/agent/${raw}`, 302);

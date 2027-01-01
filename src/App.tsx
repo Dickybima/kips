@@ -31,7 +31,7 @@ export const NAV: { page: Page; label: string; blurb: string; hidden?: boolean }
   { page: "tokenize", label: "Tokenize X", blurb: "Turn any X profile into a token.", hidden: true },
   { page: "explore", label: "Explore", blurb: "Every agent launched with KIPS." },
   { page: "terminal", label: "Terminal", blurb: "Buy and sell agent tokens by chat." },
-  { page: "network", label: "Network", blurb: "Live Base stats and contracts.", hidden: true },
+  { page: "network", label: "Network", blurb: "Live X Layer stats and contracts.", hidden: true },
   { page: "mcp", label: "MCP", blurb: "Use KIPS from Claude, Cursor and other AI agents.", hidden: true },
   { page: "privacy", label: "Privacy", blurb: "What KIPS sees and keeps.", hidden: true },
   { page: "terms", label: "Terms", blurb: "The rules for using KIPS.", hidden: true },
@@ -83,9 +83,9 @@ export function App() {
 
   // A tab title that says what each page is.
   useEffect(() => {
-    const SITE_TITLE = "KIPS — Launch a token for your AI agent on Base";
+    const SITE_TITLE = "KIPS — Launch a token for your AI agent on X Layer";
     if (route.page === "home") document.title = SITE_TITLE;
-    else if (route.page === "token") document.title = "Agent token · KIPS on Base";
+    else if (route.page === "token") document.title = "Agent token · KIPS on X Layer";
     else {
       const n = NAV.find((x) => x.page === route.page);
       document.title = n ? `${n.label} · KIPS — ${n.blurb.replace(/\.$/, "")}` : SITE_TITLE;
@@ -166,7 +166,7 @@ export function App() {
                   <KipsMark />
                   <span>KIPS</span>
                 </a>
-                <p>Launch a token for your AI agent on Base in one message. A tax on every trade pays the agent, and your wallet signs every transaction.</p>
+                <p>Launch a token for your AI agent on X Layer in one message. A fee on every trade pays the agent, and your wallet signs every transaction.</p>
                 <a className="foot-x" href={X_URL} target="_blank" rel="noopener noreferrer">
                   <XLogo width={14} height={14} /> @trykips
                 </a>
@@ -196,7 +196,7 @@ export function App() {
             </div>
             <div className="foot-bottom">
               <p>
-                KIPS is a non-custodial interface to the Clanker launchpad and Uniswap v4 on Base. Launch bold, trade smart:
+                KIPS is a non-custodial interface to the Xeno launchpad and Uniswap v4 on X Layer. Launch bold, trade smart:
                 agent tokens move fast, so only put in what you are ready to risk. Nothing here is an endorsement.
               </p>
               <div className="foot-legal">

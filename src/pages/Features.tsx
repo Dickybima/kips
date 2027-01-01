@@ -12,19 +12,19 @@ const FEATURES = [
   ],
   [
     "Fees to the agent",
-    "Set a 1% to 10% tax on every trade and send the creator share to the agent's own wallet, so the agent can pay for its own compute.",
+    "Pick a total tax of up to 3% and send the creator fee, up to 2% of every trade in OKB, to the agent's own wallet, so the agent can pay for its own compute.",
   ],
   [
-    "Profile on-chain",
-    "Category, skills and the agent's endpoint are written into the token's own metadata. No server holds them, so they cannot disappear.",
+    "Profile with the token",
+    "Category, skills and the agent's endpoint travel with the token's metadata, linked on-chain at launch, so every X Layer app can read them.",
   ],
   [
-    "Liquid from block one",
-    "The whole 1B supply goes into a Uniswap v4 pool through Clanker, with a short anti-snipe tax at launch. Part of every tax can be burned for good.",
+    "Fair curve, locked liquidity",
+    "Every token starts on Xeno's price curve with no team allocation. An optional anti-sniper period slows bots, and at 60 OKB the liquidity is locked for good.",
   ],
   [
-    "Base native",
-    "Built for Base: cheap gas, fast blocks and Clanker's launchpad. Your wallet is switched to the right network for you.",
+    "X Layer native",
+    "Built for X Layer: low fees in OKB, fast blocks and Xeno's launchpad. Your wallet is switched to the right network for you.",
   ],
 ];
 

@@ -23,7 +23,7 @@ export function Home() {
             <span className="shine">Now let it earn.</span>
           </h1>
           <p className="rise" style={{ animationDelay: "180ms" }}>
-            Describe it in one message. KIPS turns it into a token on Base in a single transaction, and a tax on every
+            Describe it in one message. KIPS turns it into a token on X Layer in a single transaction, and a fee on every
             buy and sell pays the agent's own wallet. The more it trades, the more it earns.
           </p>
           <div className="cta-row rise" style={{ animationDelay: "270ms" }}>
@@ -46,14 +46,14 @@ export function Home() {
           <span className="stat-note">live, every few seconds</span>
         </div>
         <div className="stat">
-          <span className="muted">› launch_fee_eth</span>
+          <span className="muted">› launch_fee_okb</span>
           <strong>{env ? fmt(env.launchFee) : "…"}</strong>
           <span className="stat-note">only gas on top</span>
         </div>
         <div className="stat">
           <span className="muted">› chain_id</span>
-          <strong>8453</strong>
-          <span className="stat-note">Base mainnet</span>
+          <strong>196</strong>
+          <span className="stat-note">X Layer mainnet</span>
         </div>
       </section>
 
@@ -79,7 +79,7 @@ export function CtaBox() {
             its own token.
           </h2>
           <p className="muted">
-            Give it a name and a purpose. KIPS handles the contract, the pool and the fee wiring on Base.
+            Give it a name and a purpose. KIPS handles the contract, the pool and the fee wiring on X Layer, through Xeno.
           </p>
           <a className="btn btn-solid" href="/launch">
             Start building <ArrowRight />

@@ -4,14 +4,14 @@ import { safeUrl } from "../lib/kips/agent";
 import { errMsg, fmt, parseAmount, pct, shortAddr } from "../lib/format";
 import { NATIVE, explorerLink } from "../lib/chain/chain";
 import { minWithSlippage, quoteBuy, quoteSell } from "../lib/chain/quote";
-import { readBalances, readPool, readPoolState, readTokenMeta, type PoolInfo, type PoolState, type TokenMeta } from "../lib/chain/read";
+import { readBalances, readBuyLimit, readPool, readPoolState, readTokenMeta, type PoolInfo, type PoolState, type TokenMeta } from "../lib/chain/read";
 import { buy, sell } from "../lib/chain/write";
 import { useWallet } from "../lib/wallet";
 import { CopyButton } from "../components/Ui";
 import { isOfficial } from "../lib/kips/official";
 import { BurnPanel } from "../components/Burn";
 import { ShareButtons } from "../components/Share";
-import { Logo } from "./Explore";
+import { CurveMeter, Logo } from "./Explore";
 
 const SLIPPAGE_BPS = 300n;
 const REFRESH_MS = 8000;
@@ -74,7 +74,7 @@ export function AgentPage({ token }: { token: Address }) {
   if (pool === null) {
     return shell(
       <p className="note bad">
-        <code>{token}</code> is not a Clanker token on Base, so KIPS cannot open it.
+        <code>{token}</code> is not a Xeno token on X Layer, so KIPS cannot open it.
       </p>,
     );
   }
@@ -90,7 +90,6 @@ export function AgentPage({ token }: { token: Address }) {
         .map(([label, raw]) => [label, safeUrl(raw)] as const)
         .filter((l): l is readonly [typeof l[0], string] => l[1] !== null)
     : [];
-  const surcharge = state !== null && (state.buyTaxBps > pool.buyTaxBps || state.sellTaxBps > pool.sellTaxBps);
 
   return shell(
     <div className="two">
@@ -123,7 +122,7 @@ export function AgentPage({ token }: { token: Address }) {
           </p>
         )}
         {meta && !meta.kips && !isOfficial(token) && (
-          <p className="note">This Clanker token was not launched through KIPS.</p>
+          <p className="note">This Xeno token was not launched through KIPS.</p>
         )}
         <p className="pre">{meta?.about || "No description."}</p>
 
@@ -150,7 +149,7 @@ export function AgentPage({ token }: { token: Address }) {
               </dd>
             </>
           )}
-          <dt>Agent wallet (tax recipient)</dt>
+          <dt>Agent wallet (creator fee)</dt>
           <dd>
             <a href={explorerLink("address", pool.creatorFeeRecipient)} target="_blank" rel="noopener noreferrer">
               {shortAddr(pool.creatorFeeRecipient)}
@@ -159,17 +158,11 @@ export function AgentPage({ token }: { token: Address }) {
           <dt>Creator</dt>
           <dd>{shortAddr(pool.creator)}</dd>
           <dt>Trading tax</dt>
-          <dd>
-            {pct(pool.buyTaxBps)} buy · {pct(pool.sellTaxBps)} sell
-          </dd>
-          <dt>Burned from each tax</dt>
-          <dd>{pool.burnShareBps > 0 ? pct(pool.burnShareBps) : "None"}</dd>
-          {pool.launchTime > 0 && (
-            <>
-              <dt>Launched</dt>
-              <dd>{new Date(pool.launchTime * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</dd>
-            </>
-          )}
+          <dd>{pct(pool.buyTaxBps)} on every buy and sell</dd>
+          <dt>Creator fee</dt>
+          <dd>{pool.creatorFeeBps > 0 ? `${pct(pool.creatorFeeBps)} of each trade` : "None (Xeno's No tax)"}</dd>
+          <dt>Launchpad</dt>
+          <dd>Xeno</dd>
         </dl>
 
         {links.length > 0 && (
@@ -182,29 +175,32 @@ export function AgentPage({ token }: { token: Address }) {
           </div>
         )}
 
-        {(isOfficial(token) || pool.burnShareBps > 0) && <BurnPanel token={token} symbol={meta?.symbol ?? "tokens"} />}
+        {isOfficial(token) && <BurnPanel token={token} symbol={meta?.symbol ?? "tokens"} />}
       </section>
 
       <aside className="panel">
-        <h3>uniswap_v4_pool</h3>
+        <h3>{state?.migrated ? "uniswap_v4_pool" : "xeno_curve"}</h3>
         <dl>
           <dt>Price</dt>
-          <dd>{state ? `${fmt(state.priceWei, 6)} ETH` : "…"}</dd>
+          <dd>{state ? `${fmt(state.priceWei, 6)} OKB` : "…"}</dd>
           <dt>Market cap</dt>
-          <dd>{state ? `${fmt(state.marketCap)} ETH` : "…"}</dd>
-          <dt>Tax now</dt>
-          <dd>{state ? `${pct(state.buyTaxBps)} buy · ${pct(state.sellTaxBps)} sell` : "…"}</dd>
+          <dd>{state ? `${fmt(state.marketCap)} OKB` : "…"}</dd>
+          <dt>Curve</dt>
+          <dd>{state ? (state.migrated ? "Migrated · liquidity locked" : `${fmt(state.raised)} / ${fmt(state.raiseTarget)} OKB raised`) : "…"}</dd>
+          <dt>Tax</dt>
+          <dd>{pct(pool.buyTaxBps)} buy · {pct(pool.sellTaxBps)} sell</dd>
           <dt>Network</dt>
-          <dd>Base</dd>
+          <dd>X Layer</dd>
         </dl>
-        {surcharge && (
-          <p className="note">This token launched seconds ago: an anti-snipe tax applies and falls to the normal rate shortly.</p>
+        {state && !state.migrated && <CurveMeter raised={state.raised} target={state.raiseTarget} />}
+        {state && !state.migrated && (
+          <p className="muted small">When the curve raises its target, the token migrates in the same pool and its liquidity is locked for good.</p>
         )}
 
         {pool.quote !== NATIVE ? (
-          <p className="note">This pool is paired with a token other than ETH. KIPS only trades ETH pairs for now.</p>
+          <p className="note">This pool is paired with a token other than OKB. KIPS only trades OKB pairs for now.</p>
         ) : (
-          <Trade pool={pool} symbol={meta?.symbol ?? "tokens"} balances={balances} onDone={refresh} />
+          <Trade pool={pool} state={state} symbol={meta?.symbol ?? "tokens"} balances={balances} onDone={refresh} />
         )}
         {error && <p className="note bad">{error}</p>}
       </aside>
@@ -214,8 +210,8 @@ export function AgentPage({ token }: { token: Address }) {
 
 type Quote = { side: "buy" | "sell"; amount: bigint; out: bigint; min: bigint } | { error: string } | null;
 
-function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint; tokens: bigint } | null; onDone: () => Promise<void> }) {
-  const { pool, symbol, balances, onDone } = props;
+function Trade(props: { pool: PoolInfo; state: PoolState | null; symbol: string; balances: { eth: bigint; tokens: bigint } | null; onDone: () => Promise<void> }) {
+  const { pool, state, symbol, balances, onDone } = props;
   const { account, connect, getClient } = useWallet();
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [input, setInput] = useState("");
@@ -226,9 +222,9 @@ function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint;
 
   const amount = parseAmount(input);
 
-  // Quotes come from the chain, so they are fetched once typing pauses.
+  // Quotes use the pool's latest price; a buy during the anti-sniper period is checked against its limit.
   useEffect(() => {
-    if (amount === null || amount === 0n) {
+    if (amount === null || amount === 0n || !state) {
       setQuote(null);
       return;
     }
@@ -236,7 +232,13 @@ function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint;
     setQuoting(true);
     const t = setTimeout(async () => {
       try {
-        const q = side === "buy" ? await quoteBuy(pool, amount) : await quoteSell(pool, amount);
+        const q = side === "buy" ? quoteBuy(pool, state, amount) : quoteSell(pool, state, amount);
+        if (side === "buy") {
+          const limit = await readBuyLimit(pool.token).catch(() => null);
+          if (limit?.active && q.amountOut > limit.maxTokens) {
+            throw new Error(`The anti-sniper period limits buys right now to about ${fmt(limit.maxTokens)} ${symbol}. Try a smaller amount or wait a few seconds.`);
+          }
+        }
         if (live) setQuote({ side, amount, out: q.amountOut, min: minWithSlippage(q.amountOut, SLIPPAGE_BPS) });
       } catch (e) {
         if (live) setQuote({ error: errMsg(e) });
@@ -248,7 +250,7 @@ function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint;
       live = false;
       clearTimeout(t);
     };
-  }, [amount, side, pool]);
+  }, [amount, side, pool, state, symbol]);
 
   const balance = balances ? (side === "buy" ? balances.eth : balances.tokens) : null;
   const overBalance = amount !== null && balance !== null && amount > balance;
@@ -273,8 +275,8 @@ function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint;
     }
   }
 
-  const inUnit = side === "buy" ? "ETH" : symbol;
-  const outUnit = side === "buy" ? symbol : "ETH";
+  const inUnit = side === "buy" ? "OKB" : symbol;
+  const outUnit = side === "buy" ? symbol : "OKB";
   const taxBps = side === "buy" ? pool.buyTaxBps : pool.sellTaxBps;
 
   return (
@@ -305,7 +307,7 @@ function Trade(props: { pool: PoolInfo; symbol: string; balances: { eth: bigint;
       </label>
 
       {quote && "error" in quote && <p className="note bad">{quote.error}</p>}
-      {quoting && !current && <p className="muted small">Quoting on Base…</p>}
+      {quoting && !current && <p className="muted small">Quoting on X Layer…</p>}
       {current && (
         <dl>
           <dt>You receive about</dt>

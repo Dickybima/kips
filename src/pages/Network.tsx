@@ -2,16 +2,15 @@ import { useState } from "react";
 import { Corners, CopyButton, Leader, PageHead } from "../components/Ui";
 import { useChainStats } from "../lib/chainStats";
 import { errMsg, fmt, pct } from "../lib/format";
-import { CLANKER, RPC_URL, UNISWAP, explorerLink } from "../lib/chain/chain";
+import { RPC_URL, UNISWAP, XENO, explorerLink } from "../lib/chain/chain";
 import { useWallet } from "../lib/wallet";
 
 const CONTRACTS: [string, string][] = [
-  ["Clanker v5 launch factory", CLANKER.factory],
-  ["Clanker tax hook", CLANKER.hook],
-  ["Clanker fee escrow", CLANKER.escrow],
+  ["Xeno launch contract", XENO.factory],
+  ["Xeno fee and liquidity hook", XENO.hook],
   ["Uniswap v4 pool manager", UNISWAP.poolManager],
   ["Uniswap Universal Router", UNISWAP.router],
-  ["Uniswap v4 quoter", UNISWAP.quoter],
+  ["Uniswap v4 state view", UNISWAP.stateView],
   ["Permit2", UNISWAP.permit2],
 ];
 
@@ -22,8 +21,8 @@ export function Network() {
 
   return (
     <section className="wrap section">
-      <PageHead n="05" label="Network" title="Built on Base.">
-        KIPS launches on Clanker and trades on Uniswap v4, reading and writing Base directly from your browser. These
+      <PageHead n="05" label="Network" title="Built on X Layer.">
+        KIPS launches on Xeno and trades on Uniswap v4, reading and writing X Layer directly from your browser. These
         numbers are live.
       </PageHead>
 
@@ -33,17 +32,17 @@ export function Network() {
           <Leader k="status">
             <span className={online ? "accent" : "bad"}>{online ? "● online" : "● unreachable"}</span>
           </Leader>
-          <Leader k="chain id">8453</Leader>
+          <Leader k="chain id">196</Leader>
           <Leader k="block">{block !== null ? `#${block.toLocaleString("en-US")}` : "…"}</Leader>
           <Leader k="gas price">{gasWei !== null ? `${(Number(gasWei) / 1e9).toFixed(4)} gwei` : "…"}</Leader>
-          <Leader k="currency">ETH</Leader>
+          <Leader k="currency">OKB</Leader>
           <Leader k="rpc">{RPC_URL.replace(/^https:\/\//, "")}</Leader>
           <div className="chip-row">
             <button
               className="chip chip-accent"
               onClick={() =>
                 addNetwork().then(
-                  () => setMsg("Base is set up in your wallet."),
+                  () => setMsg("X Layer is set up in your wallet."),
                   (e) => setMsg(errMsg(e)),
                 )
               }
@@ -58,12 +57,13 @@ export function Network() {
         <Corners className="net-card">
           <h3>Launch terms</h3>
           <Leader k="launches">{env ? (env.launchEnabled ? "open" : "paused") : "…"}</Leader>
-          <Leader k="launch fee">{env ? `${fmt(env.launchFee)} ETH` : "…"}</Leader>
+          <Leader k="launch fee">{env ? `${fmt(env.launchFee)} OKB` : "…"}</Leader>
           <Leader k="supply">{env ? fmt(env.supply) : "…"}</Leader>
-          <Leader k="trading tax">{env ? `${pct(env.minTaxBps)} to ${pct(env.maxTaxBps)}` : "…"}</Leader>
-          <Leader k="clanker share">half the tax at 1%, up to 1% of a trade</Leader>
-          <Leader k="liquidity">Uniswap v4, from the first block</Leader>
-          <Leader k="launchpad">Clanker v5</Leader>
+          <Leader k="total tax">{env ? `${pct(env.minTaxBps)} to ${pct(env.maxTaxBps)}` : "…"}</Leader>
+          <Leader k="creator fee">up to 2% of each trade</Leader>
+          <Leader k="curve target">{env ? `${fmt(env.raiseTarget)} OKB, then migration` : "…"}</Leader>
+          <Leader k="liquidity">locked for good at migration</Leader>
+          <Leader k="launchpad">Xeno</Leader>
         </Corners>
       </div>
 

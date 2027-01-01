@@ -1,105 +1,161 @@
-import { encodeAbiParameters, encodePacked, maxUint256, parseEventLogs, type Address, type Hex, type WalletClient } from "viem";
-import { clankerFactoryAbi, clankerTokenAbi, permit2Abi, routerAbi } from "./abi";
-import { CLANKER, KIPS_INTERFACE, UNISWAP, appChain, publicClient } from "./chain";
-import type { PoolInfo, PoolKey } from "./read";
-import { encodeDescription, type LaunchForm } from "../kips/agent";
+import { BaseError, ContractFunctionRevertedError, encodeAbiParameters, encodePacked, maxUint256, parseEventLogs, toHex, type Address, type Hex, type WalletClient } from "viem";
+import { permit2Abi, routerAbi, tokenAbi, xenoFactoryAbi } from "./abi";
+import { NATIVE, UNISWAP, XENO, appChain, publicClient } from "./chain";
+import { curveBuy } from "./quote";
+import { INITIAL_SUPPLY, TAX_OPTIONS_BPS, type PoolInfo, type PoolKey } from "./read";
+import type { LaunchForm } from "../kips/agent";
+import { buildMetadata } from "../kips/meta";
+
+const SITE = ((import.meta.env ?? {}).VITE_SITE_URL || "").replace(/\/$/, "");
 
 // ---------------------------------------------------------------------------
-// Launch (Clanker v5, prepared with the official SDK)
+// Launch (Xeno on X Layer)
 
 export interface LaunchRequest {
   form: LaunchForm;
   account: Address;
-  /** Receives the creator share of the taxes. For KIPS this is the agent's own wallet. */
+  /** Receives the creator fee. For KIPS this is the agent's own wallet. */
   creatorFeeRecipient: Address;
-  /** Buy and sell tax, in basis points of each trade (Clanker allows 1% to 10%). */
+  /** Total tax on each trade, in basis points: one of Xeno's options (0.3% to 3%). */
   taxBps: number;
-  /** Share of each tax that is burned, in basis points of the tax. */
-  burnShareBps: number;
-  /** ETH spent on the creator's first buy, in wei. 0 launches without buying. */
+  /** Anti-sniper period in seconds: 0, 30, 60 or 120. */
+  guardSeconds: number;
+  /** OKB spent on the creator's opening buy, in wei. 0 launches without buying. */
   initialBuy: bigint;
   slippageBps: bigint;
 }
 
 export interface PreparedLaunch {
   token: Address;
-  /** Tokens the initial buy is simulated to receive (0 when not buying). */
+  /** Tokens the opening buy is expected to receive (0 when not buying). */
   tokensOut: bigint;
   value: bigint;
+  metadataURI: string;
   send: (wallet: WalletClient) => Promise<Hex>;
 }
 
-const PLATFORM_OF = { twitter: "x", telegram: "telegram", discord: "discord", website: "website" } as const;
-
-/** The Clanker token config for a KIPS launch. */
-export function clankerTokenConfig(req: LaunchRequest) {
-  const { form } = req;
-  const socialMediaUrls = (Object.keys(PLATFORM_OF) as (keyof typeof PLATFORM_OF)[])
-    .map((k) => ({ platform: PLATFORM_OF[k], url: form.socials[k].trim() }))
-    .filter((s) => s.url);
-  const taxPct = req.taxBps / 100;
-  const ethAmount = req.initialBuy > 0n ? formatUnitsExact(req.initialBuy) : null;
-  return {
-    name: form.name.trim(),
-    symbol: form.symbol.trim(),
-    image: form.logo.trim(),
-    metadata: { description: encodeDescription(form.about, form.profile), ...(socialMediaUrls.length ? { socialMediaUrls } : {}) },
-    context: { interface: KIPS_INTERFACE },
-    tokenAdmin: req.account,
-    buyFee: taxPct,
-    sellFee: taxPct,
-    ...(req.burnShareBps > 0 ? { burn: req.burnShareBps / 100 } : {}),
-    rewards: { recipients: [{ admin: req.account, recipient: req.creatorFeeRecipient, bps: 10_000 }] },
-    ...(ethAmount ? { devBuy: { ethAmount } } : {}),
-  };
-}
-
-/** Wei as an exact decimal ETH string ("0.01"), as the SDK expects for small amounts. */
-function formatUnitsExact(wei: bigint): string {
-  const s = wei.toString().padStart(19, "0");
-  const int = s.slice(0, -18).replace(/^0+(?=\d)/, "");
-  const frac = s.slice(-18).replace(/0+$/, "");
-  return frac ? `${int}.${frac}` : int;
-}
-
 /**
- * Builds the launch with clanker-sdk and simulates it against current chain
- * state. Nothing is signed here: the caller shows the result, then calls `send`.
+ * Every OKB launch starts at the same point of the same curve, sized by the
+ * raise target: tick 177,420 with 150,717,077,003,305,594,047,434 units of
+ * liquidity for a 59.9988 OKB target (read from launches on X Layer).
  */
-export async function prepareLaunch(req: LaunchRequest): Promise<PreparedLaunch> {
-  // The SDK is large; it loads only when someone launches.
-  const { Clanker } = await import("clanker-sdk/v5");
-  const clanker = new Clanker({ publicClient: publicClient as never });
-  const slippage = Number(req.slippageBps) / 100;
-  const tx = await clanker.getDeployTransaction(clankerTokenConfig(req) as never, {
-    account: req.account,
-    // The deadline starts before the wallet prompt; leave time to read and sign.
-    deadlineSeconds: 900,
-    ...(slippage > 0 && slippage < 50 ? { devBuySlippagePercent: slippage } : {}),
-  });
+const START_SQRT_PRICE = 564044429159613906417606667053673n;
+const REF_LIQUIDITY = 150717077003305594047434n;
+const REF_TARGET = 59998828827286194176n;
+
+export const launchCurveLiquidity = (target: bigint) => (REF_LIQUIDITY * target) / REF_TARGET;
+
+/** Tokens an opening buy of `okbIn` receives at launch, after the tax. */
+export function openingBuyTokens(okbIn: bigint, taxBps: number, target: bigint): bigint {
+  const net = okbIn - (okbIn * BigInt(Math.round(taxBps * 100))) / 1_000_000n;
+  return curveBuy(START_SQRT_PRICE, launchCurveLiquidity(target), net);
+}
+
+export class LaunchError extends Error {}
+
+/** Stores the token's metadata file on the KIPS server and returns its URL. */
+export async function uploadMetadata(form: LaunchForm): Promise<string> {
+  const site = SITE || location.origin;
+  const res = await fetch(`${SITE}/api/meta`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(buildMetadata(form, site)),
+  }).catch(() => null);
+  const body = (await res?.json().catch(() => null)) as { metadataURI?: string; error?: string } | null;
+  if (!res?.ok || !body?.metadataURI) throw new LaunchError(body?.error ?? "The token details could not be saved. Try again.");
+  return body.metadataURI;
+}
+
+const randomSalt = (): Hex => toHex(crypto.getRandomValues(new Uint8Array(32)));
+
+/** A salt the factory accepts for this creator, name and ticker, and the token address it gives. */
+async function pickSalt(account: Address, name: string, symbol: string): Promise<{ salt: Hex; token: Address }> {
+  for (let i = 0; i < 24; i++) {
+    const salt = randomSalt();
+    try {
+      const token = await publicClient.readContract({
+        address: XENO.factory,
+        abi: xenoFactoryAbi,
+        functionName: "predictToken",
+        args: [account, salt, name, symbol, NATIVE, 0],
+      });
+      return { salt, token };
+    } catch (e) {
+      const reverted = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
+      if (!(reverted instanceof ContractFunctionRevertedError)) throw e;
+      // NoValidAddress: this salt gives an address the pool cannot use; try another.
+    }
+  }
+  throw new LaunchError("Launches are not open right now.");
+}
+
+/** Reads the launch terms, picks a salt and simulates the launch. Nothing is signed here. */
+export async function prepareLaunch(req: LaunchRequest, metadataURI: string): Promise<PreparedLaunch> {
+  if (!(TAX_OPTIONS_BPS as readonly number[]).includes(req.taxBps)) throw new LaunchError("Pick a tax of 0.3%, 1%, 1.5%, 2%, 2.5% or 3%.");
+  const name = req.form.name.trim();
+  const symbol = req.form.symbol.trim();
+  const feePpm = req.taxBps * 100;
+  const noTax = req.taxBps === TAX_OPTIONS_BPS[0];
+  const [quote, padFeePpm, paused, treasury] = await Promise.all([
+    publicClient.readContract({ address: XENO.factory, abi: xenoFactoryAbi, functionName: "quotes", args: [NATIVE] }),
+    publicClient.readContract({ address: XENO.factory, abi: xenoFactoryAbi, functionName: "padFeeOf", args: [feePpm] }),
+    publicClient.readContract({ address: XENO.factory, abi: xenoFactoryAbi, functionName: "launchesPaused" }),
+    noTax ? publicClient.readContract({ address: XENO.factory, abi: xenoFactoryAbi, functionName: "treasury" }) : null,
+  ]);
+  if (paused) throw new LaunchError("Xeno has paused launches for now. Try again later.");
+  if (!quote[0]) throw new LaunchError("Launches paired with OKB are closed right now.");
+  const target = quote[3];
+  let tokensOut = 0n;
+  let minOpeningTokens = 0n;
+  if (req.initialBuy > 0n) {
+    tokensOut = openingBuyTokens(req.initialBuy, req.taxBps, target);
+    if (tokensOut > (INITIAL_SUPPLY * 500n) / 10_000n) throw new LaunchError("The opening buy can take at most 5% of the supply. Lower the amount.");
+    minOpeningTokens = (tokensOut * (10_000n - req.slippageBps)) / 10_000n;
+    if (minOpeningTokens <= 0n) throw new LaunchError("The opening buy is too small to trade.");
+  }
+  const { salt, token } = await pickSalt(req.account, name, symbol);
+  if (req.creatorFeeRecipient.toLowerCase() === token.toLowerCase()) throw new LaunchError("The fee wallet cannot be the token itself.");
+  const params = {
+    name,
+    symbol,
+    metadataURI,
+    quote: NATIVE,
+    feePpm,
+    padFeePpm,
+    target,
+    // With "No tax" (0.3%) there is no creator fee, and Xeno requires its treasury as payout.
+    payout: treasury ?? req.creatorFeeRecipient,
+    openingBuy: req.initialBuy,
+    minOpeningTokens,
+    salt,
+    guardSeconds: req.guardSeconds,
+    holderBps: 0,
+    unlistedPair: false,
+    payoutData: "0x" as Hex,
+  };
   const { result } = await publicClient.simulateContract({
     account: req.account,
-    address: tx.address,
-    abi: tx.abi,
-    functionName: tx.functionName as never,
-    args: tx.args as never,
-    value: tx.value,
+    address: XENO.factory,
+    abi: xenoFactoryAbi,
+    functionName: "launch",
+    args: [params],
+    value: req.initialBuy,
   });
-  const out = result as unknown as readonly [Address, Hex, bigint?];
   return {
-    token: out[0],
-    tokensOut: out[2] ?? 0n,
-    value: tx.value ?? 0n,
+    token: result,
+    tokensOut,
+    value: req.initialBuy,
+    metadataURI,
     send: (wallet) =>
       wallet.writeContract({
         account: req.account,
         chain: appChain,
-        address: tx.address,
-        abi: tx.abi,
-        functionName: tx.functionName as never,
-        args: tx.args as never,
-        value: tx.value,
-      } as never),
+        address: XENO.factory,
+        abi: xenoFactoryAbi,
+        functionName: "launch",
+        args: [params],
+        value: req.initialBuy,
+      }),
   };
 }
 
@@ -107,8 +163,8 @@ export async function prepareLaunch(req: LaunchRequest): Promise<PreparedLaunch>
 export async function waitForLaunch(hash: Hex): Promise<Address> {
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error("Launch transaction reverted.");
-  const [log] = parseEventLogs({ abi: clankerFactoryAbi, eventName: "Launched", logs: receipt.logs }).filter(
-    (l) => l.address.toLowerCase() === CLANKER.factory.toLowerCase(),
+  const [log] = parseEventLogs({ abi: xenoFactoryAbi, eventName: "Launched", logs: receipt.logs }).filter(
+    (l) => l.address.toLowerCase() === XENO.factory.toLowerCase(),
   );
   if (!log) throw new Error("Launch confirmed but no Launched event was found.");
   return log.args.token;
@@ -166,16 +222,16 @@ async function confirm(hash: Hex): Promise<Hex> {
   return hash;
 }
 
-/** Buys the token with `ethIn` wei, receiving at least `minTokensOut`. */
-export async function buy(wallet: WalletClient, account: Address, pool: PoolInfo, ethIn: bigint, minTokensOut: bigint): Promise<Hex> {
-  const { commands, inputs } = encodeV4Swap(pool.key, !pool.tokenIsCurrency0, ethIn, minTokensOut);
+/** Buys the token with `okbIn` wei, receiving at least `minTokensOut`. */
+export async function buy(wallet: WalletClient, account: Address, pool: PoolInfo, okbIn: bigint, minTokensOut: bigint): Promise<Hex> {
+  const { commands, inputs } = encodeV4Swap(pool.key, !pool.tokenIsCurrency0, okbIn, minTokensOut);
   const { request } = await publicClient.simulateContract({
     account,
     address: UNISWAP.router,
     abi: routerAbi,
     functionName: "execute",
     args: [commands, inputs, deadline()],
-    value: ethIn,
+    value: okbIn,
   });
   return confirm(await wallet.writeContract({ ...request, chain: appChain }));
 }
@@ -190,9 +246,9 @@ const PERMIT_LIFETIME = 30 * 24 * 60 * 60;
  */
 export async function ensureSellApprovals(wallet: WalletClient, account: Address, token: Address, amount: bigint): Promise<number> {
   let sent = 0;
-  const allowance = await publicClient.readContract({ address: token, abi: clankerTokenAbi, functionName: "allowance", args: [account, UNISWAP.permit2] });
+  const allowance = await publicClient.readContract({ address: token, abi: tokenAbi, functionName: "allowance", args: [account, UNISWAP.permit2] });
   if (allowance < amount) {
-    const { request } = await publicClient.simulateContract({ account, address: token, abi: clankerTokenAbi, functionName: "approve", args: [UNISWAP.permit2, maxUint256] });
+    const { request } = await publicClient.simulateContract({ account, address: token, abi: tokenAbi, functionName: "approve", args: [UNISWAP.permit2, maxUint256] });
     await confirm(await wallet.writeContract({ ...request, chain: appChain }));
     sent++;
   }
@@ -211,10 +267,10 @@ export async function ensureSellApprovals(wallet: WalletClient, account: Address
   return sent;
 }
 
-/** Sells `tokensIn` for at least `minEthOut` wei. Approvals are requested first if missing. */
-export async function sell(wallet: WalletClient, account: Address, pool: PoolInfo, tokensIn: bigint, minEthOut: bigint): Promise<Hex> {
+/** Sells `tokensIn` for at least `minOkbOut` wei. Approvals are requested first if missing. */
+export async function sell(wallet: WalletClient, account: Address, pool: PoolInfo, tokensIn: bigint, minOkbOut: bigint): Promise<Hex> {
   await ensureSellApprovals(wallet, account, pool.token, tokensIn);
-  const { commands, inputs } = encodeV4Swap(pool.key, pool.tokenIsCurrency0, tokensIn, minEthOut);
+  const { commands, inputs } = encodeV4Swap(pool.key, pool.tokenIsCurrency0, tokensIn, minOkbOut);
   const { request } = await publicClient.simulateContract({
     account,
     address: UNISWAP.router,

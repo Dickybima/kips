@@ -7,11 +7,12 @@ import { ShareButtons } from "../components/Share";
 import { validateLaunchForm } from "../lib/kips/agent";
 import { parseIntent, parseQuick } from "../lib/kips/intent";
 import { routeParams, launchPrefill } from "../lib/kips/prefill";
-import { STEPS, answerStep, burnShareBps, initialBuyWei, taxBps, toLaunchForm, type Answers } from "../lib/kips/wizard";
+import { STEPS, answerStep, guardSeconds, initialBuyWei, taxBps, toLaunchForm, type Answers } from "../lib/kips/wizard";
 import { errMsg, fmt, launchFeeText, shortAddr } from "../lib/format";
 import { useChainStats } from "../lib/chainStats";
 import type { LaunchEnv } from "../lib/chain/read";
-import { prepareLaunch, waitForLaunch, type PreparedLaunch } from "../lib/chain/write";
+import { prepareLaunch, uploadMetadata, waitForLaunch, type PreparedLaunch } from "../lib/chain/write";
+import { recordLaunch } from "../lib/chain/read";
 import { useWallet } from "../lib/wallet";
 
 const SLIPPAGE_BPS = 500n;
@@ -34,7 +35,7 @@ type Phase = "collect" | "busy" | "done";
 
 // One click fills a whole agent.
 const EXAMPLES = [
-  "Atlas $ATLAS Finds momentum on Base and trades it",
+  "Atlas $ATLAS Finds momentum early and trades it",
   "Scout $SCOUT Watches new launches and posts alerts",
   "Echo $ECHO Turns your posts into replies",
 ];
@@ -58,15 +59,15 @@ const LABELS: Partial<Record<keyof Answers, string>> = {
   twitter: "x",
   telegram: "telegram",
   wallet: "fee wallet",
-  tax: "trading tax",
-  burn: "burned share",
-  buy: "initial buy",
+  tax: "total tax",
+  guard: "anti-sniper",
+  buy: "opening buy",
 };
 /** Extra fields people can still set by typing key: value; shown on the card once set. */
-const EXTRAS: (keyof Answers)[] = ["twitter", "website", "telegram", "buy", "tax", "burn", "wallet", "category", "endpoint"];
+const EXTRAS: (keyof Answers)[] = ["twitter", "website", "telegram", "buy", "tax", "guard", "wallet", "category", "endpoint"];
 
 function blockedReason(env: LaunchEnv): string | null {
-  if (!env.launchEnabled) return "Launches are currently paused by the protocol.";
+  if (!env.launchEnabled) return "Xeno has paused launches for now. Try again later.";
   return null;
 }
 
@@ -119,7 +120,7 @@ export function Agent() {
     say("kips", "Hi, I'm KIPS. Let's launch your agent's token. What's your agent called?\nOr say it all at once: Atlas $ATLAS Trades momentum for you");
   }, [say]);
 
-  // Launch settings are the same for every wallet on Base.
+  // Launch settings are the same for every wallet.
   useEffect(() => setEnv(sharedEnv), [sharedEnv]);
 
   useEffect(() => {
@@ -165,7 +166,7 @@ export function Agent() {
       say("kips", "Connect a wallet first, then press Launch token again.", "err");
       return void connect().catch(() => undefined);
     }
-    if (!e) return say("kips", "Still reading Base. Try again in a moment.", "err");
+    if (!e) return say("kips", "Still reading X Layer. Try again in a moment.", "err");
     const reason = blockedReason(e);
     if (reason) return say("kips", reason, "err");
     const miss = missingRequired(answersRef.current);
@@ -176,28 +177,34 @@ export function Agent() {
     if (problems.length) return problems.forEach((p) => say("kips", p, "err"));
 
     setPhase("busy");
-    say("kips", "Checking the launch on Base…", "dim");
+    say("kips", "Saving the token details, then checking the launch on X Layer…", "dim");
     let p: PreparedLaunch;
     try {
-      p = await prepareLaunch({
-        form,
-        account,
-        creatorFeeRecipient: (a.wallet || account) as Address,
-        taxBps: taxBps(a),
-        burnShareBps: burnShareBps(a),
-        initialBuy: initialBuyWei(a),
-        slippageBps: SLIPPAGE_BPS,
-      });
+      const metadataURI = await uploadMetadata(form);
+      p = await prepareLaunch(
+        {
+          form,
+          account,
+          creatorFeeRecipient: (a.wallet || account) as Address,
+          taxBps: taxBps(a),
+          guardSeconds: guardSeconds(a),
+          initialBuy: initialBuyWei(a),
+          slippageBps: SLIPPAGE_BPS,
+        },
+        metadataURI,
+      );
     } catch (err) {
       setPhase("collect");
       return say("kips", `This launch would fail, so nothing was sent: ${errMsg(err)}`, "err");
     }
     const got = p.tokensOut > 0n ? ` and get about ${fmt(p.tokensOut)} ${a.symbol}` : "";
-    say("kips", `Looks good. Approve in your wallet: you pay ${fmt(p.value)} ETH${got}, plus gas.`, "dim");
+    say("kips", `Looks good. Approve in your wallet: you pay ${fmt(p.value)} OKB${got}, plus gas.`, "dim");
     try {
       const hash = await p.send(await getClient());
-      say("kips", `Sent ${shortAddr(hash)}. Waiting for Base to confirm…`, "dim");
+      say("kips", `Sent ${shortAddr(hash)}. Waiting for X Layer to confirm…`, "dim");
       const token = await waitForLaunch(hash);
+      // List it on Explore; the server checks the launch on X Layer first.
+      void recordLaunch(hash);
       setLaunched(token);
       setPhase("done");
       say("kips", `${a.name} is live! $${a.symbol} · ${token}`, "ok");
@@ -233,7 +240,7 @@ export function Agent() {
           "skip        skip an optional question",
           "new         start over",
           "connect     choose a wallet · disconnect",
-          "Extras, any time: x: @handle  website: site.xyz  buy: 0.01  fee: 2",
+          "Extras, any time: x: @handle  website: site.xyz  buy: 0.1  tax: 2  guard: 60",
         ].join("\n"),
         "dim",
       );
@@ -344,7 +351,7 @@ export function Agent() {
         <Label n="03">Launch</Label>
         <h1>Launch in one message.</h1>
         <p className="muted">
-          Type your agent's name and ticker. KIPS checks the launch on Base and you approve it in your
+          Type your agent's name and ticker. KIPS checks the launch on X Layer and you approve it in your
           wallet.
         </p>
         <ol className="lab-steps">
@@ -366,7 +373,7 @@ export function Agent() {
         </div>
         <p className="muted small">
           Launching sends a real transaction: you pay the launch fee and gas. Extras like <b>x: @handle</b> or{" "}
-          <b>buy: 0.01</b> can be typed any time; type <b>help</b> for more.
+          <b>buy: 0.1</b> can be typed any time; type <b>help</b> for more.
         </p>
       </aside>
 
@@ -495,7 +502,7 @@ export function Agent() {
               {extras.map((k) => (
                 <div key={k}>
                   <dt className="muted">{LABELS[k]}</dt>
-                  <dd className="ellipsis">{k === "tax" ? `${answers[k]}% buy & sell` : k === "burn" ? `${answers[k]}% of tax` : k === "buy" ? `${answers[k]} ETH` : answers[k]}</dd>
+                  <dd className="ellipsis">{k === "tax" ? `${answers[k]}% buy & sell` : k === "guard" ? (answers[k] === "0" ? "off" : `${answers[k]}s`) : k === "buy" ? `${answers[k]} OKB` : answers[k]}</dd>
                 </div>
               ))}
             </dl>

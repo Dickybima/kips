@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { esc, sharePage } from "../api/share";
-import { clip, short, splitDescription } from "../api/og";
+import { clip, short } from "../api/og";
 
 const T = "0xd1F91331F3c9CE8b4C4E265392c27Afb90a7f82C";
 
@@ -27,10 +27,6 @@ describe("card helpers", () => {
     expect(short(1n)).toBe("0");
     expect(short(17_028_230n * 10n ** 18n)).toBe("17.03M");
     expect(short(2_430_000_000_000_000_000n)).toBe("2.43");
-  });
-  it("splits the KIPS profile off the description", () => {
-    expect(splitDescription('Hello\n\n[kips:1]{"c":"profile","s":[]}')).toEqual({ about: "Hello", category: "profile" });
-    expect(splitDescription("plain")).toEqual({ about: "plain", category: null });
   });
   it("clips long text on a word boundary", () => {
     expect(clip("one two three four", 12)).toBe("one two…");

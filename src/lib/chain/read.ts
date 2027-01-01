@@ -1,47 +1,54 @@
 import { encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
-import { clankerFactoryAbi, clankerHookAbi, clankerTokenAbi, stateViewAbi } from "./abi";
-import { CLANKER, KIPS_INTERFACE, KIPS_START_BLOCK, LOG_RANGE, NATIVE, UNISWAP, publicClient } from "./chain";
-import { decodeDescription, type AgentProfile } from "../kips/agent";
+import { stateViewAbi, tokenAbi, xenoFactoryAbi, xenoHookAbi } from "./abi";
+import { NATIVE, POOL_FEE, TICK_SPACING, UNISWAP, XENO, publicClient } from "./chain";
+import type { AgentProfile } from "../kips/agent";
+import { parseMetadata } from "../kips/meta";
 import { isHidden } from "../kips/hidden";
 
-const factory = { address: CLANKER.factory, abi: clankerFactoryAbi } as const;
-const hook = { address: CLANKER.hook, abi: clankerHookAbi } as const;
-const tokenContract = (token: Address) => ({ address: token, abi: clankerTokenAbi }) as const;
-
-/** Clanker stores taxes and shares at 1e6 per 1% (100% = 1e8). */
-const RATE_PER_BPS = 10_000;
-/** Live fee rates from the hook use 1e24 for 100%. */
-const LIVE_RATE_PER_BPS = 10n ** 20n;
+const factory = { address: XENO.factory, abi: xenoFactoryAbi } as const;
+const hook = { address: XENO.hook, abi: xenoHookAbi } as const;
+const tokenContract = (token: Address) => ({ address: token, abi: tokenAbi }) as const;
 
 export const WAD = 10n ** 18n;
+/** Xeno writes fees in parts per million (1% = 10,000). */
+const PPM_PER_BPS = 100;
 
 // ---------------------------------------------------------------------------
 // Launch settings
 
+/** The total taxes Xeno offers, in basis points. 30 is Xeno's "No tax" (0.3%, all to Xeno). */
+export const TAX_OPTIONS_BPS = [30, 100, 150, 200, 250, 300] as const;
+/** The creator's part of each total tax, in basis points of a trade (xeno.cash/docs/fees). */
+export const CREATOR_FEE_BPS: Record<number, number> = { 30: 0, 100: 50, 150: 87.5, 200: 125, 250: 162.5, 300: 200 };
+/** Anti-sniper periods Xeno offers, in seconds (0 = off). */
+export const GUARD_OPTIONS = [0, 30, 60, 120] as const;
+/** The opening buy may take at most 5% of the supply. */
+export const MAX_OPENING_SHARE_BPS = 500;
+
 export interface LaunchEnv {
   launchEnabled: boolean;
-  /** ETH the factory charges per launch, on top of gas. */
+  /** OKB charged per launch on top of gas: Xeno charges nothing. */
   launchFee: bigint;
-  /** Tokens minted per launch; all of it goes into the pool. */
+  /** Tokens minted per launch. */
   supply: bigint;
+  /** OKB the curve raises before the token migrates. */
+  raiseTarget: bigint;
   minTaxBps: number;
   maxTaxBps: number;
 }
 
 export async function readLaunchEnv(): Promise<LaunchEnv> {
-  const [launchEnabled, launchFee, supply, policy] = await Promise.all([
-    publicClient.readContract({ ...factory, functionName: "launchCreationEnabled" }),
-    publicClient.readContract({ ...factory, functionName: "nativeLaunchFee" }),
-    publicClient.readContract({ ...factory, functionName: "launchSupply" }),
-    publicClient.readContract({ ...factory, functionName: "taxPolicy" }),
+  const [paused, quote] = await Promise.all([
+    publicClient.readContract({ ...factory, functionName: "launchesPaused" }),
+    publicClient.readContract({ ...factory, functionName: "quotes", args: [NATIVE] }),
   ]);
-  const b = policy.taxFeeBounds;
   return {
-    launchEnabled,
-    launchFee,
-    supply,
-    minTaxBps: Math.max(b.minimumBuyTaxRate, b.minimumSellTaxRate) / RATE_PER_BPS,
-    maxTaxBps: Math.min(b.maximumBuyTaxRate, b.maximumSellTaxRate) / RATE_PER_BPS,
+    launchEnabled: !paused && quote[0],
+    launchFee: 0n,
+    supply: INITIAL_SUPPLY,
+    raiseTarget: quote[3],
+    minTaxBps: TAX_OPTIONS_BPS[0],
+    maxTaxBps: TAX_OPTIONS_BPS[TAX_OPTIONS_BPS.length - 1],
   };
 }
 
@@ -65,77 +72,85 @@ export interface TokenMeta {
   /** The KIPS agent profile; set for every token launched through KIPS. */
   profile: AgentProfile | null;
   socials: Socials;
-  /** True when the token was launched through KIPS (Clanker context interface "KIPS"). */
+  /** True when the token was launched through KIPS (its metadata is hosted by KIPS). */
   kips: boolean;
 }
 
-const parseJson = (raw: string): Record<string, unknown> | null => {
-  try {
-    const v: unknown = JSON.parse(raw);
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-};
+const EMPTY_SOCIALS: Socials = { twitter: "", telegram: "", discord: "", website: "", farcaster: "" };
 
-const PLATFORMS: Record<string, keyof Socials> = {
-  x: "twitter",
-  twitter: "twitter",
-  telegram: "telegram",
-  tg: "telegram",
-  discord: "discord",
-  website: "website",
-  web: "website",
-  site: "website",
-  farcaster: "farcaster",
-  warpcast: "farcaster",
-};
-
-/** Turns Clanker's extraMetadata values into KIPS token metadata. */
-export function parseTokenMeta(
-  token: Address,
-  name: string,
-  symbol: string,
-  image: string,
-  metadata: string,
-  context: string,
-): TokenMeta {
-  const meta = parseJson(metadata) ?? {};
-  const ctx = parseJson(context) ?? {};
-  const socials: Socials = { twitter: "", telegram: "", discord: "", website: "", farcaster: "" };
-  if (Array.isArray(meta.socialMediaUrls)) {
-    for (const s of meta.socialMediaUrls as unknown[]) {
-      if (!s || typeof s !== "object") continue;
-      const { platform, url } = s as { platform?: unknown; url?: unknown };
-      const key = typeof platform === "string" ? PLATFORMS[platform.toLowerCase()] : undefined;
-      if (key && typeof url === "string" && !socials[key]) socials[key] = url;
-    }
-  }
-  const kips = ctx.interface === KIPS_INTERFACE;
-  const { about, profile } = decodeDescription(typeof meta.description === "string" ? meta.description : "");
+/** KIPS metadata merged with the name and ticker on-chain, which always win. */
+export function metaFrom(token: Address, name: string, symbol: string, json: unknown, kips: boolean): TokenMeta {
+  const m = parseMetadata(json);
   return {
     token,
-    name,
-    symbol,
-    logo: image,
-    about,
-    profile: profile ?? (kips ? { category: "other", skills: [], endpoint: "" } : null),
-    socials,
+    name: name || m.name,
+    symbol: symbol || m.symbol,
+    logo: m.logo,
+    about: m.about,
+    profile: m.profile ?? (kips ? { category: "other", skills: [], endpoint: "" } : null),
+    socials: { ...EMPTY_SOCIALS, ...m.socials },
     kips,
   };
 }
 
+// ---------------------------------------------------------------------------
+// KIPS registry: every token launched through KIPS, kept by the site's server.
+
+const SITE = ((import.meta.env ?? {}).VITE_SITE_URL || "").replace(/\/$/, "");
+
+export interface RegistryEntry {
+  token: Address;
+  creator: Address;
+  block: string;
+  time: number;
+  metadataURI: string;
+  name: string;
+  symbol: string;
+  meta: unknown;
+}
+
+let registryCache: { at: number; list: RegistryEntry[] } | null = null;
+
+/** Every token launched through KIPS, newest first. */
+export async function readRegistry(fresh = false): Promise<RegistryEntry[]> {
+  if (!fresh && registryCache && Date.now() - registryCache.at < 20_000) return registryCache.list;
+  const res = await fetch(`${SITE}/api/registry`, { cache: "no-store" });
+  if (!res.ok) throw new Error("The list of KIPS agents could not be loaded.");
+  const body = (await res.json()) as { tokens?: RegistryEntry[] };
+  const list = (body.tokens ?? []).filter((e) => !isHidden(e.token));
+  registryCache = { at: Date.now(), list };
+  return list;
+}
+
+/** Records a confirmed KIPS launch so it shows on Explore; the server checks it on-chain. */
+export async function recordLaunch(hash: Hex): Promise<RegistryEntry | null> {
+  for (let i = 0; i < 4; i++) {
+    const res = await fetch(`${SITE}/api/registry`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hash }),
+    }).catch(() => null);
+    if (res?.ok) {
+      registryCache = null;
+      return ((await res.json()) as { token: RegistryEntry }).token;
+    }
+    if (res && res.status < 500 && res.status !== 404) return null;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return null;
+}
+
+export const registryMeta = (e: RegistryEntry): TokenMeta => metaFrom(e.token, e.name, e.symbol, e.meta, true);
+
 export async function readTokenMeta(token: Address): Promise<TokenMeta> {
   const t = tokenContract(token);
-  const extra = (key: string) => publicClient.readContract({ ...t, functionName: "extraMetadata", args: [key] }).catch(() => "");
-  const [name, symbol, image, metadata, context] = await Promise.all([
+  const [name, symbol, list] = await Promise.all([
     publicClient.readContract({ ...t, functionName: "name" }),
     publicClient.readContract({ ...t, functionName: "symbol" }),
-    extra("image"),
-    extra("metadata"),
-    extra("context"),
+    readRegistry().catch(() => [] as RegistryEntry[]),
   ]);
-  return parseTokenMeta(token, name, symbol, image, metadata, context);
+  const entry = list.find((e) => e.token.toLowerCase() === token.toLowerCase());
+  return metaFrom(token, name, symbol, entry?.meta ?? null, !!entry);
 }
 
 // ---------------------------------------------------------------------------
@@ -153,17 +168,21 @@ export interface PoolInfo {
   token: Address;
   poolId: Hex;
   key: PoolKey;
+  /** Always false here: OKB (the zero address) sorts first. */
   tokenIsCurrency0: boolean;
   quote: Address;
   creator: Address;
   creatorFeeRecipient: Address;
+  /** Total tax on every buy and sell, in basis points. */
   buyTaxBps: number;
   sellTaxBps: number;
-  /** Share of each tax that is burned, in basis points of the tax. */
+  /** The creator's part of each trade, in basis points. */
+  creatorFeeBps: number;
+  /** Xeno pools do not burn part of the tax. */
   burnShareBps: number;
-  creatorShareBps: number;
-  launchTime: number;
-  antiSnipeWindow: number;
+  startTick: number;
+  targetTick: number;
+  curveLiquidity: bigint;
 }
 
 export function poolIdOf(key: PoolKey): Hex {
@@ -175,54 +194,49 @@ export function poolIdOf(key: PoolKey): Hex {
   );
 }
 
-/** Rebuilds the pool key: Clanker pools have no LP fee, the hook, and the factory tick spacing. */
-export function poolKeyFor(token: Address, quote: Address, poolId: Hex, spacings: number[]): PoolKey | null {
+/** A Xeno pool: the pair asset and the token, no LP fee, tick spacing 10, Xeno's hook. */
+export function poolKeyFor(token: Address, quote: Address): PoolKey {
   const [currency0, currency1] = BigInt(token) < BigInt(quote) ? [token, quote] : [quote, token];
-  for (const tickSpacing of spacings) {
-    const key = { currency0, currency1, fee: 0, tickSpacing, hooks: CLANKER.hook };
-    if (poolIdOf(key).toLowerCase() === poolId.toLowerCase()) return key;
-  }
-  return null;
+  return { currency0, currency1, fee: POOL_FEE, tickSpacing: TICK_SPACING, hooks: XENO.hook };
 }
 
-const SPACINGS = [200, 100, 60, 10, 50, 20, 500, 1000, 1];
 const poolCache = new Map<string, PoolInfo>();
 
-/** The token's Clanker v5 pool, or null when the token was not launched on Clanker v5. */
+/** The token's Xeno pool, or null when the token was not launched on Xeno. */
 export async function readPool(token: Address): Promise<PoolInfo | null> {
   const cached = poolCache.get(token.toLowerCase());
   if (cached) return cached;
-  const isLaunch = await publicClient.readContract({ ...factory, functionName: "isLaunchToken", args: [token] }).catch(() => false);
-  if (!isLaunch) return null;
-  const [rights, spacing] = await Promise.all([
-    publicClient.readContract({ ...factory, functionName: "creatorRights", args: [token] }),
-    publicClient.readContract({ ...factory, functionName: "tickSpacing" }).catch(() => 200),
+  const [launch, poolId, creator] = await Promise.all([
+    publicClient.readContract({ ...hook, functionName: "launchOf", args: [token] }).catch(() => null),
+    publicClient.readContract({ ...hook, functionName: "poolIdOf", args: [token] }).catch(() => null),
+    publicClient.readContract({ ...factory, functionName: "creatorOf", args: [token] }).catch(() => null),
   ]);
-  const poolId = rights.poolId;
-  const c = await publicClient.readContract({ ...hook, functionName: "poolConfig", args: [poolId] });
-  const key = poolKeyFor(token, c[3], poolId, [Number(spacing), ...SPACINGS]);
-  if (!key) throw new Error("Could not find this token's pool.");
-  const tax = c[12];
+  // Tokens Xeno did not launch have no pool id and an empty record.
+  if (!launch || !poolId || /^0x0+$/.test(poolId) || (launch.startTick === 0 && launch.targetTick === 0)) return null;
+  const key = poolKeyFor(token, launch.quote);
+  if (poolIdOf(key).toLowerCase() !== poolId.toLowerCase()) throw new Error("Could not find this token's pool.");
+  const taxBps = launch.feePpm / PPM_PER_BPS;
   const info: PoolInfo = {
     token,
     poolId,
     key,
-    tokenIsCurrency0: c[1],
-    quote: c[3],
-    creator: c[4],
-    creatorFeeRecipient: c[5],
-    buyTaxBps: tax.buyTaxRate / RATE_PER_BPS,
-    sellTaxBps: tax.sellTaxRate / RATE_PER_BPS,
-    burnShareBps: tax.burnAllocationShare / RATE_PER_BPS,
-    creatorShareBps: tax.creatorAllocationShare / RATE_PER_BPS,
-    launchTime: Number(c[8]),
-    antiSnipeWindow: Number(c[7].windowSeconds),
+    tokenIsCurrency0: key.currency0.toLowerCase() === token.toLowerCase(),
+    quote: launch.quote,
+    creator: creator ?? launch.payout,
+    creatorFeeRecipient: launch.payout,
+    buyTaxBps: taxBps,
+    sellTaxBps: taxBps,
+    creatorFeeBps: (launch.feePpm - launch.padFeePpm) / PPM_PER_BPS,
+    burnShareBps: 0,
+    startTick: launch.startTick,
+    targetTick: launch.targetTick,
+    curveLiquidity: launch.curveLiquidity,
   };
   poolCache.set(token.toLowerCase(), info);
   return info;
 }
 
-/** ETH per whole token, scaled by 1e18, from the pool's sqrt price. */
+/** OKB per whole token, scaled by 1e18, from the pool's sqrt price. */
 export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): bigint {
   if (sqrtPriceX96 === 0n) return 0n;
   const Q192 = 1n << 192n;
@@ -232,33 +246,50 @@ export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): 
 }
 
 export interface PoolState {
+  sqrtPriceX96: bigint;
   priceWei: bigint;
   supply: bigint;
   marketCap: bigint;
+  /** Liquidity trades swap against right now: the curve's, or the pool's after migration. */
   liquidity: bigint;
-  /** Taxes paid right now, including the anti-snipe surcharge in the first seconds. */
+  /** OKB raised on the curve and the amount that triggers migration. */
+  raised: bigint;
+  raiseTarget: bigint;
+  curveTokensLeft: bigint;
+  migrated: boolean;
   buyTaxBps: number;
   sellTaxBps: number;
 }
 
 export async function readPoolState(pool: PoolInfo): Promise<PoolState> {
-  const [slot0, liquidity, supply, buyRates, sellRates] = await Promise.all([
-    publicClient.readContract({ address: UNISWAP.stateView, abi: stateViewAbi, functionName: "getSlot0", args: [pool.poolId] }),
-    publicClient.readContract({ address: UNISWAP.stateView, abi: stateViewAbi, functionName: "getLiquidity", args: [pool.poolId] }),
+  const [p, supply] = await Promise.all([
+    publicClient.readContract({ ...hook, functionName: "progress", args: [pool.token] }),
     publicClient.readContract({ ...tokenContract(pool.token), functionName: "totalSupply" }),
-    publicClient.readContract({ ...hook, functionName: "effectiveFeeRates", args: [pool.poolId, true] }).catch(() => null),
-    publicClient.readContract({ ...hook, functionName: "effectiveFeeRates", args: [pool.poolId, false] }).catch(() => null),
   ]);
-  const priceWei = priceFromSqrt(slot0[0], pool.tokenIsCurrency0);
-  const live = (r: typeof buyRates, fallback: number) => (r ? Number((r[0].quoteRate + r[0].surchargeRate) / LIVE_RATE_PER_BPS) : fallback);
+  const [sqrtPriceX96, raised, raiseTarget, curveTokensLeft, migrated] = p;
+  const liquidity = migrated
+    ? await publicClient.readContract({ address: UNISWAP.stateView, abi: stateViewAbi, functionName: "getLiquidity", args: [pool.poolId] })
+    : pool.curveLiquidity;
+  const priceWei = priceFromSqrt(sqrtPriceX96, pool.tokenIsCurrency0);
   return {
+    sqrtPriceX96,
     priceWei,
     supply,
     marketCap: (priceWei * supply) / WAD,
     liquidity,
-    buyTaxBps: live(buyRates, pool.buyTaxBps),
-    sellTaxBps: live(sellRates, pool.sellTaxBps),
+    raised,
+    raiseTarget,
+    curveTokensLeft,
+    migrated,
+    buyTaxBps: pool.buyTaxBps,
+    sellTaxBps: pool.sellTaxBps,
   };
+}
+
+/** The anti-sniper limit on buys, when one is running. */
+export async function readBuyLimit(token: Address): Promise<{ active: boolean; maxTokens: bigint; maxQuote: bigint; endsAt: number }> {
+  const [active, maxTokens, maxQuote, , endsAt] = await publicClient.readContract({ ...hook, functionName: "buyLimit", args: [token] });
+  return { active, maxTokens, maxQuote, endsAt: Number(endsAt) };
 }
 
 export async function readBalances(token: Address, account: Address) {
@@ -273,70 +304,6 @@ export async function readBalances(token: Address, account: Address) {
 // ---------------------------------------------------------------------------
 // Explore
 
-export interface LaunchLog {
-  token: Address;
-  poolId: Hex;
-  creator: Address;
-  blockNumber: bigint;
-}
-
-/**
- * Clanker v5 launches between `floor` and `toBlock`, newest first. The RPC
- * answers at most LOG_RANGE blocks per query, so the range is walked in windows.
- */
-export async function scanLaunches(toBlock: bigint, floor = KIPS_START_BLOCK): Promise<LaunchLog[]> {
-  const out: LaunchLog[] = [];
-  for (let to = toBlock; to >= floor; to -= LOG_RANGE) {
-    const from = to - LOG_RANGE + 1n > floor ? to - LOG_RANGE + 1n : floor;
-    const logs = await publicClient.getContractEvents({ ...factory, eventName: "Launched", fromBlock: from, toBlock: to, strict: true });
-    for (const l of logs.reverse()) {
-      out.push({ token: l.args.token, poolId: l.args.poolId, creator: l.args.originalCreator, blockNumber: l.blockNumber });
-    }
-  }
-  return out;
-}
-
-export interface AgentLaunch {
-  meta: TokenMeta;
-  poolId: Hex;
-  creator: Address;
-  block: bigint;
-}
-
-/**
- * Finds tokens launched through KIPS: Clanker v5 launches on Base since KIPS
- * moved there whose context names KIPS. Each agent is reported through
- * `onFound` as soon as it is read.
- */
-export async function scanAgents(
-  toBlock: bigint,
-  opts: {
-    floor?: bigint;
-    readMeta?: (token: Address) => Promise<TokenMeta>;
-    onProgress?: (checked: number) => void;
-    onFound?: (agent: AgentLaunch) => void;
-  } = {},
-): Promise<{ agents: AgentLaunch[]; checked: number }> {
-  const readMeta = opts.readMeta ?? readTokenMeta;
-  const logs = await scanLaunches(toBlock, opts.floor ?? KIPS_START_BLOCK);
-  const agents: AgentLaunch[] = [];
-  let checked = 0;
-  for (let i = 0; i < logs.length; i += 50) {
-    const batch = logs.slice(i, i + 50);
-    const metas = await Promise.all(batch.map((l) => readMeta(l.token).catch(() => null)));
-    batch.forEach((l, j) => {
-      const meta = metas[j];
-      if (!meta?.kips || isHidden(l.token)) return;
-      const agent = { meta, poolId: l.poolId, creator: l.creator, block: l.blockNumber };
-      agents.push(agent);
-      opts.onFound?.(agent);
-    });
-    checked += batch.length;
-    opts.onProgress?.(checked);
-  }
-  return { agents, checked };
-}
-
 export interface CardStats {
   marketCap: bigint;
   priceWei: bigint;
@@ -344,6 +311,9 @@ export interface CardStats {
   sellTaxBps: number;
   burnShareBps: number;
   creatorFeeRecipient: Address;
+  raised: bigint;
+  raiseTarget: bigint;
+  migrated: boolean;
 }
 
 export async function readCardStats(token: Address): Promise<CardStats | null> {
@@ -357,6 +327,9 @@ export async function readCardStats(token: Address): Promise<CardStats | null> {
     sellTaxBps: pool.sellTaxBps,
     burnShareBps: pool.burnShareBps,
     creatorFeeRecipient: pool.creatorFeeRecipient,
+    raised: s.raised,
+    raiseTarget: s.raiseTarget,
+    migrated: s.migrated,
   };
 }
 
@@ -365,7 +338,7 @@ export async function readCardStats(token: Address): Promise<CardStats | null> {
 
 /** Addresses tokens are sent to when they are burned. */
 export const BURN_ADDRESSES: Address[] = ["0x000000000000000000000000000000000000dEaD", NATIVE];
-/** Clanker v5 mints 1B tokens (18 decimals) per launch. */
+/** Xeno mints 1B tokens (18 decimals) per launch. */
 export const INITIAL_SUPPLY = 1_000_000_000n * WAD;
 
 export interface BurnStats {
@@ -384,51 +357,4 @@ export async function readBurned(token: Address): Promise<BurnStats> {
   const destroyed = supply < INITIAL_SUPPLY ? INITIAL_SUPPLY - supply : 0n;
   const burned = held.reduce((s, b) => s + b, destroyed);
   return { burned, bps: (burned * 10_000n) / INITIAL_SUPPLY };
-}
-
-export interface BurnTx {
-  hash: Hex;
-  blockNumber: bigint;
-  amount: bigint;
-  timestamp: number | null;
-}
-
-/** Transfers of `token` into a burn address since `fromBlock`, newest first. */
-export async function readBurnHistory(token: Address, fromBlock = KIPS_START_BLOCK): Promise<BurnTx[]> {
-  const head = await publicClient.getBlockNumber();
-  const windows: [bigint, bigint][] = [];
-  for (let b = fromBlock; b <= head; b += LOG_RANGE) windows.push([b, b + LOG_RANGE - 1n > head ? head : b + LOG_RANGE - 1n]);
-  const transfer = {
-    type: "event",
-    name: "Transfer",
-    inputs: [
-      { name: "from", type: "address", indexed: true },
-      { name: "to", type: "address", indexed: true },
-      { name: "value", type: "uint256", indexed: false },
-    ],
-  } as const;
-  // One burn address per query: the RPC limits wide topic filters.
-  const logs = (
-    await Promise.all(
-      windows.flatMap(([from, to]) =>
-        BURN_ADDRESSES.map((burn) =>
-          publicClient.getLogs({ address: token, event: transfer, args: { to: burn }, fromBlock: from, toBlock: to }),
-        ),
-      ),
-    )
-  ).flat();
-  const txs: BurnTx[] = logs
-    .filter((l) => l.transactionHash && l.args.value)
-    .map((l) => ({ hash: l.transactionHash!, blockNumber: l.blockNumber!, amount: l.args.value!, timestamp: null }))
-    .sort((a, b) => (a.blockNumber > b.blockNumber ? -1 : 1));
-  await Promise.all(
-    txs.slice(0, 20).map(async (t) => {
-      try {
-        t.timestamp = Number((await publicClient.getBlock({ blockNumber: t.blockNumber })).timestamp);
-      } catch {
-        // the date is a nicety
-      }
-    }),
-  );
-  return txs;
 }

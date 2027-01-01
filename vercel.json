@@ -18,6 +18,10 @@
       "destination": "/api/share?token=:token"
     },
     {
+      "source": "/api/meta/:id",
+      "destination": "/api/meta?id=:id"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

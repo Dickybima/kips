@@ -5,9 +5,8 @@ import { BurnLine } from "../components/Burn";
 import { safeUrl } from "../lib/kips/agent";
 import { OFFICIAL_TOKEN, isOfficial } from "../lib/kips/official";
 import { errMsg, fmt, pct, shortAddr } from "../lib/format";
-import { publicClient } from "../lib/chain/chain";
 import { navigate } from "../lib/router";
-import { readCardStats, readTokenMeta, scanAgents, type CardStats, type TokenMeta } from "../lib/chain/read";
+import { readCardStats, readRegistry, readTokenMeta, registryMeta, type CardStats, type RegistryEntry, type TokenMeta } from "../lib/chain/read";
 
 interface Item {
   meta: TokenMeta;
@@ -19,7 +18,7 @@ type Sort = "newest" | "oldest" | "name";
 
 /** How many agents the Home preview shows before linking to the full page. */
 const PREVIEW_COUNT = 6;
-/** How often Explore checks the chain for newly launched agents. */
+/** How often Explore checks for newly launched agents. */
 const LIVE_REFRESH_MS = 20_000;
 
 /**
@@ -29,55 +28,49 @@ const LIVE_REFRESH_MS = 20_000;
 export function Explore({ preview = false }: { preview?: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [official, setOfficial] = useState<Item | null>(null);
-  const [cursor, setCursor] = useState<bigint | null | undefined>(undefined);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [checked, setChecked] = useState(0);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("newest");
   const started = useRef(false);
-  /** Highest block already scanned; new launches above it are picked up live. */
-  const newestScanned = useRef<bigint | null>(null);
-  const checkedBefore = useRef(0);
 
-  // Only tokens launched through KIPS are listed: Clanker launches on Base
-  // since KIPS moved there whose context names KIPS.
-  // Each agent appears as soon as it is found; market cap and taxes fill in after.
-  const addAgent = useCallback((a: { meta: TokenMeta; block: bigint }) => {
-    if (isOfficial(a.meta.token)) return; // shown in its own section
-    setItems((prev) => (prev.some((p) => p.meta.token === a.meta.token) ? prev : [...prev, { meta: a.meta, block: a.block, stats: null }]));
-    readCardStats(a.meta.token).then(
-      (stats) => setItems((prev) => prev.map((p) => (p.meta.token === a.meta.token ? { ...p, stats } : p))),
-      () => {},
-    );
+  // Only tokens launched through KIPS are listed: each launch made on this
+  // site is recorded by its server once X Layer confirms it. Market cap and
+  // curve progress fill in after each card appears.
+  const addAgents = useCallback((entries: RegistryEntry[]) => {
+    const fresh = entries.filter((e) => !isOfficial(e.token));
+    setItems((prev) => {
+      const known = new Set(prev.map((p) => p.meta.token.toLowerCase()));
+      const add = fresh.filter((e) => !known.has(e.token.toLowerCase())).map((e) => ({ meta: registryMeta(e), block: BigInt(e.block), stats: null }));
+      return add.length ? [...prev, ...add] : prev;
+    });
+    for (const e of fresh) {
+      readCardStats(e.token).then(
+        (stats) => setItems((prev) => prev.map((p) => (p.meta.token === e.token ? { ...p, stats } : p))),
+        () => {},
+      );
+    }
   }, []);
 
-  const load = useCallback(async (from: bigint | undefined) => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const to = from ?? (await publicClient.getBlockNumber());
-      if (from === undefined) newestScanned.current = to;
-      const base = checkedBefore.current;
-      const { checked: n } = await scanAgents(to, {
-        onProgress: (c) => setChecked(base + c),
-        onFound: addAgent,
-      });
-      checkedBefore.current = base + n;
-      // Every launch since KIPS moved to Base is read in one pass.
-      setCursor(null);
+      addAgents(await readRegistry(true));
+      setLoaded(true);
     } catch (e) {
       setError(errMsg(e));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [addAgents]);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void load(undefined);
-    // The official token is read directly; it does not need the scan.
+    void load();
+    // The official token is read directly.
     const official = OFFICIAL_TOKEN;
     if (official) {
       (async () => {
@@ -91,25 +84,11 @@ export function Explore({ preview = false }: { preview?: boolean }) {
 
   // Pick up agents launched while the page is open, without a reload.
   useEffect(() => {
-    let running = false;
-    const id = setInterval(async () => {
-      const from = newestScanned.current;
-      if (running || from === null) return;
-      running = true;
-      try {
-        const head = await publicClient.getBlockNumber();
-        if (head > from) {
-          await scanAgents(head, { floor: from + 1n, onFound: addAgent });
-          newestScanned.current = head;
-        }
-      } catch {
-        // try again on the next tick
-      } finally {
-        running = false;
-      }
+    const id = setInterval(() => {
+      readRegistry(true).then(addAgents, () => {});
     }, LIVE_REFRESH_MS);
     return () => clearInterval(id);
-  }, [addAgent]);
+  }, [addAgents]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -149,7 +128,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         </div>
       ) : (
         <PageHead n="04" label="Explore" title="Every agent launched with KIPS.">
-          Only tokens created through KIPS appear here, straight from Base, the moment they go live.
+          Only tokens created through KIPS appear here, live on X Layer the moment they launch.
         </PageHead>
       )}
 
@@ -201,7 +180,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         </div>
       )}
 
-      {error && <p className="note bad">Could not read launches from Base: {error}</p>}
+      {error && <p className="note bad">Could not load KIPS agents: {error}</p>}
 
       {cards.length > 0 && (
         <div className="card-grid">
@@ -220,9 +199,9 @@ export function Explore({ preview = false }: { preview?: boolean }) {
           <p className="muted">
             {q
               ? "No KIPS agent matches that search."
-              : cursor === null
-                ? "No agents have been launched through KIPS yet. The first one will appear here."
-                : "No KIPS agents in the launches checked so far."}
+              : loaded
+                ? "No agents have been launched through KIPS on X Layer yet. The first one will appear here."
+                : "Loading KIPS agents…"}
           </p>
           {!q && (
             <a className="btn btn-solid" href="/launch">
@@ -234,7 +213,7 @@ export function Explore({ preview = false }: { preview?: boolean }) {
 
       {preview ? (
         <div className="center">
-          {loading && <span className="muted">checking launches for KIPS agents…</span>}
+          {loading && !loaded && <span className="muted">loading KIPS agents…</span>}
           {!loading && shown.length > PREVIEW_COUNT && (
             <a className="btn btn-ghost" href="/explore">
               See all {shown.length} agents <ArrowRight />
@@ -243,19 +222,29 @@ export function Explore({ preview = false }: { preview?: boolean }) {
         </div>
       ) : (
       <div className="center">
-        {loading ? (
-          <span className="muted">checking launches for KIPS agents… {checked > 0 ? `(${checked})` : ""}</span>
-        ) : cursor === null ? (
-          <span className="muted">// every KIPS agent is listed</span>
-        ) : cursor !== undefined ? (
-          <button className="btn btn-ghost" onClick={() => void load(cursor)}>
-            {error ? "Retry" : "Load older agents"}
+        {loading && !loaded ? (
+          <span className="muted">loading KIPS agents…</span>
+        ) : error ? (
+          <button className="btn btn-ghost" onClick={() => void load()}>
+            Retry
           </button>
-        ) : null}
+        ) : (
+          <span className="muted">// every KIPS agent is listed</span>
+        )}
       </div>
       )}
-      {!preview && <p className="center muted small">// every token launched through KIPS on Base</p>}
+      {!preview && <p className="center muted small">// every token launched through KIPS on X Layer, via Xeno</p>}
     </section>
+  );
+}
+
+/** How far a token is along its launch curve. */
+export function CurveMeter({ raised, target }: { raised: bigint; target: bigint }) {
+  const share = target > 0n ? Math.min(Number((raised * 10_000n) / target) / 100, 100) : 0;
+  return (
+    <div className="meter" role="progressbar" aria-label="Curve progress" aria-valuenow={share} aria-valuemin={0} aria-valuemax={100}>
+      <div style={{ width: `${Math.max(share, raised > 0n ? 0.8 : 0)}%` }} />
+    </div>
   );
 }
 
@@ -289,11 +278,12 @@ function TokenCard({ item, official = false }: { item: Item; official?: boolean 
       {meta.about && <p className="muted small clamp">{meta.about}</p>}
       <div className="leaders">
         <Leader k="contract">{shortAddr(meta.token)}</Leader>
-        <Leader k="market cap">{stats ? `${fmt(stats.marketCap)} ETH` : "…"}</Leader>
-        <Leader k="tax">{stats ? `${pct(stats.buyTaxBps)} buy · ${pct(stats.sellTaxBps)} sell` : "…"}</Leader>
-        <Leader k="burn">{stats ? (stats.burnShareBps > 0 ? `${pct(stats.burnShareBps)} of tax` : "none") : "…"}</Leader>
-        <Leader k="network">Base</Leader>
+        <Leader k="market cap">{stats ? `${fmt(stats.marketCap)} OKB` : "…"}</Leader>
+        <Leader k="tax">{stats ? pct(stats.buyTaxBps) : "…"}</Leader>
+        <Leader k="curve">{stats ? (stats.migrated ? "migrated" : `${fmt(stats.raised)} / ${fmt(stats.raiseTarget)} OKB`) : "…"}</Leader>
+        <Leader k="network">X Layer</Leader>
       </div>
+      {stats && !stats.migrated && <CurveMeter raised={stats.raised} target={stats.raiseTarget} />}
       {official && <BurnLine token={meta.token} symbol={meta.symbol} />}
       <div className="chip-row">
         {x && (

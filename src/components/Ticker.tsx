@@ -4,12 +4,13 @@ import { fmt } from "../lib/format";
 export function Ticker() {
   const { block, gasWei, env, online } = useChainStats();
   const items: [string, string][] = [
-    ["Network", "Base"],
-    ["Chain ID", "8453"],
+    ["Network", "X Layer"],
+    ["Chain ID", "196"],
     ["Block", block !== null ? `#${block.toLocaleString("en-US")}` : "…"],
     ["Gas", gasWei !== null ? `${(Number(gasWei) / 1e9).toFixed(4)} gwei` : "…"],
-    ["Launch fee", env ? (env.launchFee > 0n ? `${fmt(env.launchFee)} ETH` : "0 ETH") : "…"],
+    ["Launch fee", env ? (env.launchFee > 0n ? `${fmt(env.launchFee)} OKB` : "0 OKB") : "…"],
     ["Trading tax", env ? `${env.minTaxBps / 100}–${env.maxTaxBps / 100}%` : "…"],
+    ["Launchpad", "Xeno"],
   ];
   const row = (hidden: boolean) => (
     <div className="ticker-row" aria-hidden={hidden || undefined}>

@@ -33,7 +33,7 @@ export function Intro() {
       <StardustStagePreloader
         className="intro-stage"
         word="KIPS"
-        caption="KIPS on Base"
+        caption="KIPS on X Layer"
         height="100dvh"
         onComplete={finish}
         waitForClick

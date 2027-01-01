@@ -9,11 +9,11 @@ import { parseTrade, type TradeIntent } from "../lib/kips/trade-intent";
 import { errMsg, fmt, parseAmount, pct, shortAddr } from "../lib/format";
 import { NATIVE, publicClient } from "../lib/chain/chain";
 import { minWithSlippage, quoteBuy, quoteSell } from "../lib/chain/quote";
-import { readBalances, readPool, readPoolState, readTokenMeta, scanAgents, type PoolInfo } from "../lib/chain/read";
+import { readBalances, readPool, readPoolState, readRegistry, readTokenMeta, type PoolInfo } from "../lib/chain/read";
 import { buy, sell } from "../lib/chain/write";
 import { useWallet } from "../lib/wallet";
 
-/** Keep a little ETH back for gas when someone buys with their whole balance. */
+/** Keep a little OKB back for gas when someone buys with their whole balance. */
 const GAS_RESERVE = 2n * 10n ** 14n;
 
 interface TokenRef {
@@ -42,19 +42,19 @@ interface Msg {
   href?: string;
 }
 
-const EXAMPLES = ["swap 0.01 eth to atlas", "buy atlas with 0.05 eth", "sell 50% atlas", "price atlas", "balance"];
+const EXAMPLES = ["swap 0.01 okb to atlas", "buy atlas with 0.05 okb", "sell 50% atlas", "price atlas", "balance"];
 
 const HELP = [
-  "swap 0.1 eth to atlas    buy with ETH",
-  "buy atlas with 0.1 eth   same thing",
+  "swap 0.1 okb to atlas    buy with OKB",
+  "buy atlas with 0.1 okb   same thing",
   "sell 50% atlas           sell a share of your bag",
-  "swap 1000 atlas to eth   sell an exact amount",
+  "swap 1000 atlas to okb   sell an exact amount",
   "sell all atlas           sell everything",
   "price atlas              price, market cap, taxes",
-  "balance [atlas]          your ETH and token balances",
+  "balance [atlas]          your OKB and token balances",
   "slippage 3%              set max slippage (now {S})",
   "confirm / cancel         execute or drop the quoted order",
-  "Tokens: the ticker of a KIPS agent, or any Clanker token's 0x address on Base.",
+  "Tokens: the ticker of a KIPS agent, or any Xeno token's 0x address on X Layer.",
 ].join("\n");
 
 export function Terminal() {
@@ -99,26 +99,24 @@ export function Terminal() {
     greeted.current = true;
     say(
       "kips",
-      "This is the KIPS terminal. Trade KIPS agent tokens on Base by chat, e.g. swap 0.01 eth to atlas. Every order is quoted from its Uniswap v4 pool and simulated before your wallet is asked to sign. Type help for all commands.",
+      "This is the KIPS terminal. Trade KIPS agent tokens on X Layer by chat, e.g. swap 0.01 okb to atlas. Every order is quoted from its Xeno pool and simulated before your wallet is asked to sign. Type help for all commands.",
     );
     scanning.current = (async () => {
       const off = OFFICIAL_TOKEN ? await refFor(OFFICIAL_TOKEN).catch(() => null) : null;
       if (off) registry.current.set(off.symbol.toUpperCase(), off);
-      const head = await publicClient.getBlockNumber();
-      await scanAgents(head, {
-        onFound: (a) => {
-          const sym = a.meta.symbol.toUpperCase();
-          if (isHidden(a.meta.token) || registry.current.has(sym)) return; // the official token wins its ticker
-          registry.current.set(sym, { token: a.meta.token, pool: null, symbol: a.meta.symbol, name: a.meta.name, official: false });
-        },
-      });
+      // Newest first, so a reused ticker points at the latest KIPS agent.
+      for (const a of [...(await readRegistry())].reverse()) {
+        const sym = a.symbol.toUpperCase();
+        if (isHidden(a.token) || (off && sym === off.symbol.toUpperCase())) continue; // the official token wins its ticker
+        registry.current.set(sym, { token: a.token, pool: null, symbol: a.symbol, name: a.name, official: false });
+      }
     })().catch(() => {});
   }, [say]);
 
   async function resolve(ref: string): Promise<(TokenRef & { pool: PoolInfo }) | null> {
     if (isAddress(ref)) {
       const r = await refFor(getAddress(ref));
-      if (!r) say("kips", `${shortAddr(ref)} is not a Clanker token on Base.`, "err");
+      if (!r) say("kips", `${shortAddr(ref)} is not a Xeno token on X Layer.`, "err");
       return r;
     }
     let hit = registry.current.get(ref.toUpperCase());
@@ -128,7 +126,7 @@ export function Terminal() {
       hit = registry.current.get(ref.toUpperCase());
     }
     if (!hit) {
-      say("kips", `No KIPS token with the ticker $${ref}. Use the contract address instead (swap 0.1 eth to 0x…).`, "err");
+      say("kips", `No KIPS token with the ticker $${ref}. Use the contract address instead (swap 0.1 okb to 0x…).`, "err");
       return null;
     }
     if (hit.pool) return { ...hit, pool: hit.pool };
@@ -139,7 +137,7 @@ export function Terminal() {
 
   function tradable(r: TokenRef & { pool: PoolInfo }): boolean {
     if (r.pool.quote !== NATIVE) {
-      say("kips", `$${r.symbol} is paired with a token other than ETH. The terminal trades ETH pairs only.`, "err");
+      say("kips", `$${r.symbol} is paired with a token other than OKB. The terminal trades OKB pairs only.`, "err");
       return false;
     }
     return true;
@@ -157,14 +155,14 @@ export function Terminal() {
 
     if (intent.kind === "buy") {
       const eth = parseAmount(intent.eth);
-      if (eth === null) return say("kips", "That ETH amount doesn't look right.", "err");
-      if (eth + GAS_RESERVE > bal.eth) return say("kips", `Not enough ETH: you have ${fmt(bal.eth)} ETH (keep a little for gas).`, "err");
-      const q = await quoteBuy(r.pool, eth);
+      if (eth === null) return say("kips", "That OKB amount doesn't look right.", "err");
+      if (eth + GAS_RESERVE > bal.eth) return say("kips", `Not enough OKB: you have ${fmt(bal.eth)} OKB (keep a little for gas).`, "err");
+      const q = quoteBuy(r.pool, await readPoolState(r.pool), eth);
       const o: Order = { side: "buy", ref: r, amountIn: eth, expectedOut: q.amountOut, minOut: minWithSlippage(q.amountOut, slippageBps), taxBps: r.pool.buyTaxBps };
       setOrder(o);
       say("kips", [
         `Quote: buy $${r.symbol}${r.official ? " (official)" : ""}`,
-        `you pay      ${fmt(eth)} ETH`,
+        `you pay      ${fmt(eth)} OKB`,
         `you get      ~${fmt(q.amountOut)} ${r.symbol}`,
         `min out      ${fmt(o.minOut)} ${r.symbol} (${pct(slippageBps)} slippage)`,
         `tax          ${pct(r.pool.buyTaxBps)}, already in the quote`,
@@ -181,14 +179,14 @@ export function Terminal() {
       : parseAmount(a.amount);
     if (tokensIn === null || tokensIn <= 0n) return say("kips", bal.tokens === 0n ? `You don't hold any $${r.symbol}.` : "That amount doesn't look right.", "err");
     if (tokensIn > bal.tokens) return say("kips", `You only hold ${fmt(bal.tokens)} ${r.symbol}.`, "err");
-    const q = await quoteSell(r.pool, tokensIn);
+    const q = quoteSell(r.pool, await readPoolState(r.pool), tokensIn);
     const o: Order = { side: "sell", ref: r, amountIn: tokensIn, expectedOut: q.amountOut, minOut: minWithSlippage(q.amountOut, slippageBps), taxBps: r.pool.sellTaxBps };
     setOrder(o);
     say("kips", [
       `Quote: sell $${r.symbol}${r.official ? " (official)" : ""}`,
       `you sell     ${fmt(tokensIn)} ${r.symbol}`,
-      `you get      ~${fmt(q.amountOut, 6)} ETH`,
-      `min out      ${fmt(o.minOut, 6)} ETH (${pct(slippageBps)} slippage)`,
+      `you get      ~${fmt(q.amountOut, 6)} OKB`,
+      `min out      ${fmt(o.minOut, 6)} OKB (${pct(slippageBps)} slippage)`,
       `tax          ${pct(r.pool.sellTaxBps)}, already in the quote`,
       "",
       "Type confirm to sign, or cancel. A first sell asks for two approvals before the trade.",
@@ -197,9 +195,9 @@ export function Terminal() {
 
   async function execute() {
     const o = orderRef.current;
-    if (!o) return say("kips", "There's no order to confirm. Ask for a quote first, e.g. swap 0.01 eth to atlas.", "dim");
+    if (!o) return say("kips", "There's no order to confirm. Ask for a quote first, e.g. swap 0.01 okb to atlas.", "dim");
     if (!account) return say("kips", "Connect a wallet first.", "err");
-    say("kips", "Simulating on Base, then confirm in your wallet…", "dim");
+    say("kips", "Simulating on X Layer, then confirm in your wallet…", "dim");
     try {
       const wallet = await getClient();
       const hash =
@@ -208,7 +206,7 @@ export function Terminal() {
           : await sell(wallet, account, o.ref.pool, o.amountIn, o.minOut);
       setOrder(null);
       const bal = await readBalances(o.ref.token, account);
-      say("kips", `Done. ${o.side === "buy" ? "Bought" : "Sold"} $${o.ref.symbol} (tx ${shortAddr(hash)}).\nYou now hold ${fmt(bal.tokens)} ${o.ref.symbol} and ${fmt(bal.eth)} ETH.`, "ok");
+      say("kips", `Done. ${o.side === "buy" ? "Bought" : "Sold"} $${o.ref.symbol} (tx ${shortAddr(hash)}).\nYou now hold ${fmt(bal.tokens)} ${o.ref.symbol} and ${fmt(bal.eth)} OKB.`, "ok");
       say("kips", `Open the $${o.ref.symbol} page →`, "plain", `/agent/${o.ref.token}`);
     } catch (e) {
       say("kips", `${errMsg(e)}\nNothing was traded. Ask for a fresh quote to try again.`, "err");
@@ -222,10 +220,10 @@ export function Terminal() {
     const st = await readPoolState(r.pool);
     say("kips", [
       `$${r.symbol} · ${r.name}${r.official ? " (official)" : ""}`,
-      `price        ${fmt(st.priceWei, 6)} ETH`,
-      `market cap   ${fmt(st.marketCap)} ETH`,
+      `price        ${fmt(st.priceWei, 6)} OKB`,
+      `market cap   ${fmt(st.marketCap)} OKB`,
       `tax          ${pct(st.buyTaxBps)} buy · ${pct(st.sellTaxBps)} sell`,
-      `pool         Uniswap v4 on Base`,
+      `pool         ${st.migrated ? "Uniswap v4 on X Layer (migrated)" : `Xeno curve · ${fmt(st.raised)} / ${fmt(st.raiseTarget)} OKB raised`}`,
       `contract     ${r.token}`,
     ].join("\n"));
   }
@@ -233,11 +231,11 @@ export function Terminal() {
   async function balance(token: string | null) {
     if (!account) return say("kips", "Connect a wallet first.", "err");
     const eth = await publicClient.getBalance({ address: account });
-    if (!token) return say("kips", `${shortAddr(account)} holds ${fmt(eth)} ETH. Ask balance atlas for a token.`);
+    if (!token) return say("kips", `${shortAddr(account)} holds ${fmt(eth)} OKB. Ask balance atlas for a token.`);
     const r = await resolve(token);
     if (!r) return;
     const b = await readBalances(r.token, account);
-    say("kips", `${shortAddr(account)} holds ${fmt(b.tokens)} ${r.symbol} and ${fmt(eth)} ETH.`);
+    say("kips", `${shortAddr(account)} holds ${fmt(b.tokens)} ${r.symbol} and ${fmt(eth)} OKB.`);
   }
 
   async function handle(raw: string) {
@@ -260,7 +258,7 @@ export function Terminal() {
       return say("kips", `Max slippage set to ${pct(bps)}. It applies to the next quote.`, "ok");
     }
     const intent = parseTrade(text);
-    if (!intent) return say("kips", "I didn't catch that. Try swap 0.01 eth to atlas, sell 50% atlas, or type help.", "dim");
+    if (!intent) return say("kips", "I didn't catch that. Try swap 0.01 okb to atlas, sell 50% atlas, or type help.", "dim");
     setOrder(null); // a new request replaces any pending quote
     if (intent.kind === "price") return price(intent.token);
     if (intent.kind === "balance") return balance(intent.token);
@@ -285,7 +283,7 @@ export function Terminal() {
         <Label n="06">Terminal</Label>
         <h1>Trade by chat.</h1>
         <p className="muted">
-          Buy and sell KIPS agent tokens on Base with one line. Every order is quoted from its Uniswap v4 pool and
+          Buy and sell KIPS agent tokens on X Layer with one line. Every order is quoted from its Xeno pool and
           simulated before your wallet signs.
         </p>
         <p className="lab-h">// try one</p>
@@ -324,7 +322,7 @@ export function Terminal() {
             ref={field}
             rows={1}
             value={input}
-            placeholder="swap 0.01 eth to atlas…"
+            placeholder="swap 0.01 okb to atlas…"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -357,12 +355,12 @@ export function Terminal() {
                   side: order.side,
                   token: `$${order.ref.symbol}`,
                   contract: shortAddr(order.ref.token),
-                  [order.side === "buy" ? "pay_eth" : "sell_tokens"]: fmt(order.amountIn, 6),
-                  [order.side === "buy" ? "receive_tokens" : "receive_eth"]: `~${fmt(order.expectedOut, 6)}`,
+                  [order.side === "buy" ? "pay_okb" : "sell_tokens"]: fmt(order.amountIn, 6),
+                  [order.side === "buy" ? "receive_tokens" : "receive_okb"]: `~${fmt(order.expectedOut, 6)}`,
                   min_out: fmt(order.minOut, 6),
                   slippage: pct(slippageBps),
                   tax: pct(order.taxBps),
-                  network: "Base",
+                  network: "X Layer",
                 },
                 null,
                 2,

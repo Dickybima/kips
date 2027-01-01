@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { POST, GET, TOOLS, appLink, handle, parseHandle, poolKeyFor as mcpPoolKey, priceFromSqrt as mcpPrice } from "../api/mcp";
+import { POST, GET, TOOLS, appLink, curveBuy as mcpBuy, curveSell as mcpSell, handle, parseHandle, poolKeyFor as mcpPoolKey, priceFromSqrt as mcpPrice } from "../api/mcp";
 import { poolKeyFor, priceFromSqrt } from "../src/lib/chain/read";
+import { curveBuy, curveSell } from "../src/lib/chain/quote";
 import { launchPrefill, routeParams } from "../src/lib/kips/prefill";
 import { parseTrade } from "../src/lib/kips/trade-intent";
 
@@ -45,16 +46,17 @@ describe("prepare tools", () => {
   it("builds a launch link the launch form reads back", async () => {
     const r = await handle({
       jsonrpc: "2.0", id: 7, method: "tools/call",
-      params: { name: "prepare_launch", arguments: { name: "Atlas & Co", ticker: "$atlas", description: "Trades momentum", x: "@atlas", initial_buy_eth: "0.01", tax_pct: 2, burn_pct: 25 } },
+      params: { name: "prepare_launch", arguments: { name: "Atlas & Co", ticker: "$atlas", description: "Trades momentum", x: "@atlas", opening_buy_okb: "0.1", tax_pct: 2, anti_sniper_seconds: 60 } },
     });
     const link = (r?.result as { structuredContent: { link: string } }).structuredContent.link;
     expect(link.startsWith("https://www.trykips.app/launch?")).toBe(true);
     expect(launchPrefill(routeParams(link))).toEqual({
-      name: "Atlas & Co", symbol: "ATLAS", about: "Trades momentum", twitter: "https://x.com/atlas", buy: "0.01", tax: "2", burn: "25",
+      name: "Atlas & Co", symbol: "ATLAS", about: "Trades momentum", twitter: "https://x.com/atlas", buy: "0.1", tax: "2", guard: "60",
     });
   });
   it("writes trade commands the Terminal understands", () => {
     const T = "0xd1F91331F3c9CE8b4C4E265392c27Afb90a7f82C";
+    expect(parseTrade(`swap 0.01 okb to ${T}`)).toMatchObject({ kind: "buy", eth: "0.01" });
     expect(parseTrade(`swap 0.01 eth to ${T}`)).toMatchObject({ kind: "buy", eth: "0.01" });
     expect(parseTrade(`sell 50% ${T}`)).toMatchObject({ kind: "sell", amount: { kind: "pct", pct: 50 } });
     expect(parseTrade(`sell all ${T}`)).toMatchObject({ kind: "sell", amount: { kind: "all" } });
@@ -70,11 +72,17 @@ describe("prepare tools", () => {
 });
 
 describe("chain logic matches the site", () => {
-  const TOKEN = "0x0fc67Ea8854b23c4D40854E1455eF8871aeeCccc";
-  const ETH = "0x0000000000000000000000000000000000000000";
-  const POOL_ID = "0x693c136bfe0663be18cf882daab305a2efe584258fe1bac2a9dc8a77ad9cbbd0";
+  const TOKEN = "0xc48087400ecA76D79d2423f8BF798FEED65Abc43";
+  const OKB = "0x0000000000000000000000000000000000000000";
   it("rebuilds the same pool key", () => {
-    expect(mcpPoolKey(TOKEN, ETH, POOL_ID, [200])).toEqual(poolKeyFor(TOKEN, ETH, POOL_ID, [200]));
+    expect(mcpPoolKey(TOKEN, OKB)).toEqual(poolKeyFor(TOKEN, OKB));
+  });
+  it("quotes the curve the same way", () => {
+    const sqrt = 564044429159613906417606667053673n, L = 150717077003305594047434n;
+    for (const x of [10n ** 15n, 10n ** 18n, 7n * 10n ** 19n]) {
+      expect(mcpBuy(sqrt, L, x)).toBe(curveBuy(sqrt, L, x));
+      expect(mcpSell(sqrt, L, x * 10n ** 6n)).toBe(curveSell(sqrt, L, x * 10n ** 6n));
+    }
   });
   it("prices tokens the same way", () => {
     for (const sqrt of [1n << 96n, 79228162514264337593543950336n * 3n, 1771845812700903892492222464n]) {
@@ -82,7 +90,7 @@ describe("chain logic matches the site", () => {
       expect(mcpPrice(sqrt, true)).toBe(priceFromSqrt(sqrt, true));
     }
   });
-  it("rejects a tax outside Clanker's bounds", async () => {
+  it("rejects a tax Xeno does not offer", async () => {
     const r = await handle({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "prepare_launch", arguments: { name: "A", ticker: "A", tax_pct: 15 } } });
     expect(r?.result).toMatchObject({ isError: true });
   });

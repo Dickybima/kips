@@ -27,7 +27,7 @@ const LAUNCH_FIELDS: Record<string, keyof Answers> = {
   buy: "buy",
   fee: "tax",
   tax: "tax",
-  burn: "burn",
+  guard: "guard",
 };
 
 /** Launch-form answers carried in a link; the form still validates each one. */

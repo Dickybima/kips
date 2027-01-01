@@ -27,9 +27,9 @@ interface WalletState {
   connect(): Promise<void>;
   connectWith(id: string): Promise<void>;
   disconnect(): void;
-  /** Adds Base to the connected (or first detected) wallet and switches to it. */
+  /** Adds X Layer to the connected (or first detected) wallet and switches to it. */
   addNetwork(): Promise<void>;
-  /** Returns a client on Base, prompting a network switch if needed. */
+  /** Returns a client on X Layer, prompting a network switch if needed. */
   getClient(): Promise<WalletClient>;
 }
 
@@ -284,7 +284,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
               </>
             )}
             {error && <p className="note bad">{error}</p>}
-            <p className="muted small">KIPS runs on Base. Your wallet will ask to switch network.</p>
+            <p className="muted small">KIPS runs on X Layer. Your wallet will ask to switch network (OKX Wallet supports it).</p>
           </div>
         </div>
       )}

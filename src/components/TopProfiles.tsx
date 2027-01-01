@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { publicClient } from "../lib/chain/chain";
-import { scanAgents } from "../lib/chain/read";
+import { readRegistry, registryMeta } from "../lib/chain/read";
 import { compactCount, fetchXProfile, xUrl, type XProfile } from "../lib/kips/xprofile";
 import { eachLimited, groupByHandle, mergeTop, type ProfileToken, type RankedProfile } from "../lib/kips/topProfiles";
 import { errMsg } from "../lib/format";
@@ -17,8 +16,7 @@ async function fetchTop(): Promise<XProfile[]> {
 
 /** KIPS tokens launched from X profiles, one entry per handle. */
 async function tokenizedProfiles(): Promise<RankedProfile[]> {
-  const head = await publicClient.getBlockNumber();
-  const { agents } = await scanAgents(head);
+  const agents = (await readRegistry()).map((e) => ({ meta: registryMeta(e), block: BigInt(e.block) }));
   const tokens: ProfileToken[] = agents
     .filter((a) => a.meta.profile?.category === "profile")
     .map((a) => ({

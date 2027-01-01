@@ -20,12 +20,13 @@ import {
 import { useChainStats } from "../lib/chainStats";
 import { errMsg, fmt, launchFeeText, parseAmount, shortAddr } from "../lib/format";
 import type { LaunchEnv } from "../lib/chain/read";
-import { prepareLaunch, waitForLaunch } from "../lib/chain/write";
+import { prepareLaunch, uploadMetadata, waitForLaunch } from "../lib/chain/write";
+import { recordLaunch } from "../lib/chain/read";
 import { useWallet } from "../lib/wallet";
 
 const SLIPPAGE_BPS = 500n;
-/** Trading tax on every buy and sell: Clanker's default. Its creator share goes to the launcher's wallet. */
-const TAX_BPS = 100;
+/** Total tax on every buy and sell: Xeno's usual 3%, of which 2% of each trade is the creator fee for the launcher's wallet. */
+const TAX_BPS = 300;
 
 type Line = { text: string; tone: "dim" | "ok" | "err"; href?: string };
 
@@ -47,7 +48,7 @@ export function Tokenize() {
 
   const log = (text: string, tone: Line["tone"] = "dim", href?: string) => setLines((l) => [...l, { text, tone, href }]);
 
-  // Launch settings are the same for every wallet on Base.
+  // Launch settings are the same for every wallet.
   useEffect(() => setEnv(sharedEnv), [sharedEnv]);
 
   // A filled-in link (/tokenize?u=jack) looks the profile up; launching still waits for the person.
@@ -93,10 +94,10 @@ export function Tokenize() {
       return void connect().catch(() => undefined);
     }
     const e = env;
-    if (!e) return log("Still reading Base. Try again in a moment.", "err");
-    if (!e.launchEnabled) return log("Launches are currently paused by the protocol.", "err");
+    if (!e) return log("Still reading X Layer. Try again in a moment.", "err");
+    if (!e.launchEnabled) return log("Xeno has paused launches for now. Try again later.", "err");
     const initialBuy = buy.trim() ? parseAmount(buy) : 0n;
-    if (initialBuy === null) return log("Initial buy must be an ETH amount, for example 0.01.", "err");
+    if (initialBuy === null) return log("The opening buy must be an OKB amount, for example 0.1.", "err");
 
     setLaunching(true);
     try {
@@ -108,21 +109,18 @@ export function Tokenize() {
         problems.forEach((p) => log(p, "err"));
         return;
       }
-      log("Checking the launch on Base…");
-      const p = await prepareLaunch({
-        form,
-        account,
-        creatorFeeRecipient: account,
-        taxBps: TAX_BPS,
-        burnShareBps: 0,
-        initialBuy,
-        slippageBps: SLIPPAGE_BPS,
-      });
+      log("Saving the token details, then checking the launch on X Layer…");
+      const metadataURI = await uploadMetadata(form);
+      const p = await prepareLaunch(
+        { form, account, creatorFeeRecipient: account, taxBps: TAX_BPS, guardSeconds: 0, initialBuy, slippageBps: SLIPPAGE_BPS },
+        metadataURI,
+      );
       const got = p.tokensOut > 0n ? ` and get about ${fmt(p.tokensOut)} ${form.symbol}` : "";
-      log(`Looks good. Approve in your wallet: you pay ${fmt(p.value)} ETH${got}, plus gas.`);
+      log(`Looks good. Approve in your wallet: you pay ${fmt(p.value)} OKB${got}, plus gas.`);
       const hash = await p.send(await getClient());
-      log(`Sent ${shortAddr(hash)}. Waiting for Base to confirm…`);
+      log(`Sent ${shortAddr(hash)}. Waiting for X Layer to confirm…`);
       const token = await waitForLaunch(hash);
+      void recordLaunch(hash);
       setLaunched(token);
       setLaunches((n) => n + 1);
       log(`$${form.symbol} is live at ${token}`, "ok");
@@ -140,7 +138,7 @@ export function Tokenize() {
   return (
     <section className="wrap section tokenize">
       <PageHead n="04" label="Tokenize X" title="Tokenize any X profile.">
-        Type a username. KIPS reads the profile and turns it into a token on Base: the name, the picture
+        Type a username. KIPS reads the profile and turns it into a token on X Layer: the name, the picture
         and the bio, ready to trade.
       </PageHead>
 
@@ -206,14 +204,14 @@ export function Tokenize() {
               />
             </label>
             <label>
-              <span className="muted small">Initial buy (ETH, optional)</span>
+              <span className="muted small">Opening buy (OKB, optional)</span>
               <input value={buy} onChange={(e) => setBuy(e.target.value)} placeholder="0" inputMode="decimal" disabled={launching || !!launched} />
             </label>
           </div>
 
           <p className="note small">
             Anyone can tokenize a public profile. This token is not created or endorsed by @{profile.handle} unless
-            they launched it themselves. Trades pay a 1% tax: the creator share goes to the wallet that launches it.
+            they launched it themselves. Trades pay a 3% tax: 2% of each trade is the creator fee for the wallet that launches it.
           </p>
 
           {launched ? (

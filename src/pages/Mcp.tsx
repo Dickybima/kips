@@ -8,11 +8,11 @@ const CURSOR = JSON.stringify({ mcpServers: { kips: { url: MCP_URL } } }, null, 
 const REMOTE = JSON.stringify({ mcpServers: { kips: { command: "npx", args: ["-y", "mcp-remote", MCP_URL] } } }, null, 2);
 
 const TOOLS: [string, string][] = [
-  ["get_launch_info", "Launch fee, supply and the allowed trading tax on Clanker, live."],
+  ["get_launch_info", "Launch fee, supply, tax choices and the curve target on Xeno, live."],
   ["list_agents", "Every token launched with KIPS, newest first. Filter by category or search."],
   ["get_token", "Price, market cap, taxes and burned supply of a token."],
-  ["quote_buy", "How many tokens an ETH amount buys right now, after fees."],
-  ["quote_sell", "How much ETH selling tokens returns right now, after fees."],
+  ["quote_buy", "How many tokens an OKB amount buys right now, after fees."],
+  ["quote_sell", "How much OKB selling tokens returns right now, after fees."],
   ["top_x_profiles", "The most-followed X accounts, ranked live, with a tokenize link each."],
   ["get_x_profile", "Name, bio, picture and followers of an X account."],
   ["tokenize_x_profile", "A link that opens Tokenize X with the profile loaded."],
@@ -22,7 +22,7 @@ const TOOLS: [string, string][] = [
 
 const PROMPTS = [
   "What's the price of $KIPS and how much has been burned?",
-  "Quote 0.05 ETH of KIPS for me.",
+  "Quote 0.05 OKB of ATLAS for me.",
   "List the newest agents launched on KIPS.",
   "Launch a token for my agent: Atlas, ticker ATLAS, it finds momentum and trades it.",
   "Who are the top 5 X profiles by followers? Tokenize the first one.",
@@ -41,7 +41,7 @@ export function Mcp() {
   return (
     <section className="wrap section mcp">
       <PageHead n="07" label="MCP" title="KIPS for AI agents.">
-        Connect Claude, Cursor or any MCP client to KIPS. Your AI can read every KIPS token on Base, quote
+        Connect Claude, Cursor or any MCP client to KIPS. Your AI can read every KIPS token on X Layer, quote
         trades, rank X profiles and prepare launches and trades for you to sign.
       </PageHead>
 

@@ -1,32 +1,33 @@
 // Vercel Function: the share card for a token, as a 1200x630 PNG.
 // GET /api/og?token=0x...
-// Everything on the card is read from Base when the card is made: the token's
-// Clanker metadata, its Uniswap v4 pool price and its burned supply.
+// Everything on the card is read from X Layer when the card is made: the
+// token's name and ticker, its Xeno curve or pool price and its burned supply.
+// The picture and description come from the KIPS list of launched tokens.
 // Vercel Functions cannot import the app's own files at runtime, so the reads
-// are written out here; npm packages (viem, clanker-sdk) import fine.
+// are written out here; npm packages (viem) import fine.
 import { Resvg } from "@resvg/resvg-js";
 import satori from "satori";
 import sharp from "sharp";
-import { TaxLaunchHook_abi, TaxLaunchToken_abi, TaxRWAERC20LaunchpadFactory_abi } from "clanker-sdk/v5";
-import { createPublicClient, http, isAddress, parseAbi, type Address } from "viem";
-import { base } from "viem/chains";
+import { createPublicClient, defineChain, erc20Abi, http, isAddress, parseAbi, type Address } from "viem";
 
 declare const process: { env: Record<string, string | undefined> };
 
-const RPC = process.env.VITE_RPC_URL || "https://base-rpc.publicnode.com";
-const FACTORY: Address = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
-const HOOK: Address = "0x5E320eA6278107968C119942E57d876c5F922AcC";
-const STATE_VIEW: Address = "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71";
-/** The official $KIPS on Base; empty until it launches there. */
+const RPC = process.env.VITE_RPC_URL || "https://rpc.xlayer.tech";
+const HOOK: Address = "0xe6962a9523ae386c231b195892f0c6cd478ae8ec";
+/** The official $KIPS on X Layer; empty until it launches there. */
 const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
 const WAD = 10n ** 18n;
 const INITIAL_SUPPLY = 1_000_000_000n * WAD;
 const DEAD: Address[] = ["0x000000000000000000000000000000000000dEaD", "0x0000000000000000000000000000000000000000"];
-const KIPS_TAG = "[kips:1]";
 
-const client = createPublicClient({ chain: base, transport: http(RPC, { batch: true, retryCount: 2 }) });
-const stateViewAbi = parseAbi(["function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)"]);
+const xlayer = defineChain({ id: 196, name: "X Layer", nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 }, rpcUrls: { default: { http: [RPC] } } });
+const client = createPublicClient({ chain: xlayer, transport: http(RPC, { batch: true, retryCount: 2 }) });
+const hookAbi = parseAbi([
+  "struct Launch { address quote; uint24 feePpm; uint24 padFeePpm; int24 startTick; int24 targetTick; bool migrated; address payout; uint128 curveLiquidity; uint128 upperLiquidity; uint128 lowerLiquidity; uint256 creatorFees; }",
+  "function launchOf(address token) view returns (Launch)",
+  "function progress(address token) view returns (uint160 sqrtPriceX96, uint256 raised, uint256 raiseTarget, uint256 curveTokensLeft, bool migrated)",
+]);
 
 export interface CardData {
   token: Address;
@@ -35,35 +36,17 @@ export interface CardData {
   logo: string;
   about: string;
   badge: string;
-  /** Market cap in wei of ETH; null when the price is unknown. */
+  /** Market cap in wei of OKB; null when the price is unknown. */
   marketCap: bigint | null;
   buyTaxBps: number;
   sellTaxBps: number;
   burned: bigint;
+  raised: bigint;
+  raiseTarget: bigint;
+  migrated: boolean;
 }
 
-/** The human description and the KIPS category, from the on-chain description. */
-export function splitDescription(description: string): { about: string; category: string | null } {
-  const at = description.lastIndexOf(KIPS_TAG);
-  if (at === -1) return { about: description.trim(), category: null };
-  try {
-    const o = JSON.parse(description.slice(at + KIPS_TAG.length)) as { c?: unknown };
-    return { about: description.slice(0, at).trim(), category: typeof o.c === "string" ? o.c : "other" };
-  } catch {
-    return { about: description.trim(), category: null };
-  }
-}
-
-const parseJson = (raw: string): Record<string, unknown> => {
-  try {
-    const v: unknown = JSON.parse(raw);
-    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
-
-/** ETH per whole token, scaled by 1e18, from a pool's sqrt price. */
+/** OKB per whole token, scaled by 1e18, from a pool's sqrt price. */
 export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): bigint {
   if (sqrtPriceX96 === 0n) return 0n;
   const Q192 = 1n << 192n;
@@ -71,49 +54,60 @@ export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): 
   return tokenIsCurrency0 ? (sq * WAD) / Q192 : (Q192 * WAD) / sq;
 }
 
+interface RegistryEntry {
+  token: string;
+  meta?: { image?: unknown; description?: unknown; kips?: { category?: unknown } } | null;
+}
+
+/** The KIPS record for a token (picture, description, category), if KIPS launched it. */
+async function kipsRecord(token: Address): Promise<RegistryEntry | null> {
+  try {
+    const res = await fetch(`${SITE}/api/registry`, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const { tokens } = (await res.json()) as { tokens?: RegistryEntry[] };
+    return tokens?.find((e) => e.token.toLowerCase() === token.toLowerCase()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readCard(token: Address): Promise<CardData | null> {
-  const f = { address: FACTORY, abi: TaxRWAERC20LaunchpadFactory_abi } as const;
-  const t = { address: token, abi: TaxLaunchToken_abi } as const;
-  const isLaunch = await client.readContract({ ...f, functionName: "isLaunchToken", args: [token] }).catch(() => false);
-  if (!isLaunch) return null;
-  const extra = (key: string) => client.readContract({ ...t, functionName: "extraMetadata", args: [key] }).catch(() => "");
-  const [rights, name, symbol, image, metadata, context, supply, ...dead] = await Promise.all([
-    client.readContract({ ...f, functionName: "creatorRights", args: [token] }),
+  const t = { address: token, abi: erc20Abi } as const;
+  const launch = await client.readContract({ address: HOOK, abi: hookAbi, functionName: "launchOf", args: [token] }).catch(() => null);
+  if (!launch || (launch.startTick === 0 && launch.targetTick === 0)) return null;
+  const [name, symbol, supply, progress, record, ...dead] = await Promise.all([
     client.readContract({ ...t, functionName: "name" }),
     client.readContract({ ...t, functionName: "symbol" }),
-    extra("image"),
-    extra("metadata"),
-    extra("context"),
     client.readContract({ ...t, functionName: "totalSupply" }),
+    client.readContract({ address: HOOK, abi: hookAbi, functionName: "progress", args: [token] }).catch(() => null),
+    kipsRecord(token),
     ...DEAD.map((a) => client.readContract({ ...t, functionName: "balanceOf", args: [a] }).catch(() => 0n)),
   ]);
-  const poolId = rights.poolId;
-  const [config, slot0] = await Promise.all([
-    client.readContract({ address: HOOK, abi: TaxLaunchHook_abi, functionName: "poolConfig", args: [poolId] }),
-    client.readContract({ address: STATE_VIEW, abi: stateViewAbi, functionName: "getSlot0", args: [poolId] }).catch(() => null),
-  ]);
-  const meta = parseJson(metadata);
-  const kips = parseJson(context).interface === "KIPS";
-  const { about, category } = splitDescription(typeof meta.description === "string" ? meta.description : "");
-  const price = slot0 ? priceFromSqrt(slot0[0], config[1]) : null;
+  const meta = record?.meta ?? null;
+  const category = meta?.kips && typeof meta.kips.category === "string" ? meta.kips.category : null;
+  const tokenIsCurrency0 = BigInt(token) < BigInt(launch.quote);
+  const price = progress ? priceFromSqrt(progress[0], tokenIsCurrency0) : null;
   const burned = dead.reduce((s, b) => s + b, supply < INITIAL_SUPPLY ? INITIAL_SUPPLY - supply : 0n);
   const official = OFFICIAL !== "" && token.toLowerCase() === OFFICIAL;
-  const tax = config[12];
+  const taxBps = launch.feePpm / 100;
   return {
     token,
     name,
     symbol,
-    logo: image,
-    about,
-    badge: official ? "OFFICIAL" : category === "profile" ? "X PROFILE" : category ? category.toUpperCase() : kips ? "AGENT" : "TOKEN",
+    logo: meta && typeof meta.image === "string" ? meta.image : "",
+    about: meta && typeof meta.description === "string" ? meta.description : "",
+    badge: official ? "OFFICIAL" : category === "profile" ? "X PROFILE" : category ? category.toUpperCase() : record ? "AGENT" : "TOKEN",
     marketCap: price !== null ? (price * supply) / WAD : null,
-    buyTaxBps: tax.buyTaxRate / 10_000,
-    sellTaxBps: tax.sellTaxRate / 10_000,
+    buyTaxBps: taxBps,
+    sellTaxBps: taxBps,
     burned,
+    raised: progress ? progress[1] : 0n,
+    raiseTarget: progress ? progress[2] : 0n,
+    migrated: progress ? progress[4] : launch.migrated,
   };
 }
 
-/** 0.48219 ETH -> "0.4822", 1234.5 -> "1,234.5"; large token counts -> "17.03M". */
+/** 0.48219 OKB -> "0.4822", 1234.5 -> "1,234.5"; large token counts -> "17.03M". */
 export function short(value: bigint, digits = 4): string {
   const n = Number(value) / 1e18;
   if (n >= 1e6) return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(n);
@@ -291,15 +285,15 @@ export function card(d: CardData, logo: string | null, markSrc: string | null = 
     h(
       "div",
       { display: "flex", marginTop: "auto", border: `1px solid ${C.line}`, background: "rgba(13,15,17,0.85)", borderRadius: 10 },
-      stat("Market cap", d.marketCap !== null ? `${short(d.marketCap)} ETH` : "—", C.fg, true),
+      stat("Market cap", d.marketCap !== null ? `${short(d.marketCap)} OKB` : "—", C.fg, true),
       stat("Tax", d.buyTaxBps === d.sellTaxBps ? `${d.buyTaxBps / 100}%` : `${d.buyTaxBps / 100}% / ${d.sellTaxBps / 100}%`),
-      d.burned > 0n ? stat("Burned", `${short(d.burned)}`, C.fire) : stat("Pool", "Uniswap v4"),
+      d.burned > 0n ? stat("Burned", `${short(d.burned)}`, C.fire) : d.migrated ? stat("Pool", "Migrated") : stat("Curve", `${short(d.raised)} / ${short(d.raiseTarget)} OKB`),
     ),
     // footer
     h(
       "div",
       { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 24, fontSize: 22, color: C.muted },
-      h("div", { display: "flex" }, "Live on Base"),
+      h("div", { display: "flex" }, "Live on X Layer"),
       h("div", { display: "flex", color: C.fg, fontWeight: 700 }, "trykips.app"),
     ),
     ),
@@ -313,7 +307,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     data = await readCard(raw);
   } catch {
-    return new Response("Base could not be read.", { status: 502, headers: { "cache-control": "no-store" } });
+    return new Response("X Layer could not be read.", { status: 502, headers: { "cache-control": "no-store" } });
   }
   if (!data) return new Response("Unknown token.", { status: 404 });
   const [font, logo, markSrc] = await Promise.all([loadFonts(), logoData(data.logo), loadMark().catch(() => null)]);

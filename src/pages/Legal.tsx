@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PageHead } from "../components/Ui";
 
-const UPDATED = "December 26, 2026";
+const UPDATED = "January 1, 2027";
 const X_HANDLE = "@trykips";
 const X_LINK = "https://x.com/trykips";
 
@@ -44,16 +44,17 @@ export function Privacy() {
         <p>
           When you connect a wallet, your browser shares your public wallet address with this website so it can show
           balances, build transactions and ask your wallet to sign them. Your address is used in your browser and is not
-          stored on KIPS servers. Transactions you approve are sent to Base and become public on the blockchain.
+          stored on KIPS servers. Transactions you approve are sent to X Layer and become public on the blockchain.
         </p>
       </Section>
 
-      <Section title="Logos you upload">
+      <Section title="Logos and token details you launch">
         <p>
           A logo you upload on the Launch page is resized and stored with Vercel Blob so it can be shown as your token's
-          image. Uploaded images are public: anyone with the link can view them, and the link may be written on-chain in
-          your token's metadata, where it cannot be removed. Only upload images you have the right to use, and never
-          upload anything private.
+          image. When you launch, the token's details (name, ticker, description, logo link, social links and agent
+          profile) are also stored there as a public file whose link is written on-chain by the launch, where it cannot
+          be removed. KIPS keeps a public list of the tokens launched through it, with their contract and creator
+          addresses. Only upload images and details you have the right to use, and never anything private.
         </p>
       </Section>
 
@@ -78,8 +79,8 @@ export function Privacy() {
             address, time and page) for security and operations.
           </li>
           <li>
-            <b>PublicNode</b> (base-rpc.publicnode.com), or another Base RPC provider, answers blockchain reads and
-            receives the transactions you sign, including your wallet address.
+            <b>X Layer RPC</b> (rpc.xlayer.tech, run for OKX's X Layer), or another X Layer RPC provider, answers
+            blockchain reads and receives the transactions you sign, including your wallet address.
           </li>
           <li>
             <b>Google Fonts</b> serves the site's typeface.
@@ -131,8 +132,8 @@ export function Terms() {
 
       <Section title="1. What KIPS is">
         <p>
-          KIPS is a website that helps you launch and trade tokens on the Base blockchain. It builds transactions for the
-          Clanker launchpad and Uniswap v4 pools, which are independent, third-party smart contracts. KIPS is
+          KIPS is a website that helps you launch and trade tokens on the X Layer blockchain. It builds transactions for
+          the Xeno launchpad and Uniswap v4 pools, which are independent, third-party smart contracts. KIPS is
           non-custodial: it never holds your funds or your keys, and nothing happens until you approve it in your own
           wallet. Transactions on a blockchain are final and cannot be reversed by KIPS or anyone else.
         </p>
@@ -158,10 +159,10 @@ export function Terms() {
 
       <Section title="4. Fees">
         <p>
-          KIPS does not charge a launch fee; you pay the Base network fee (gas). Each token's trading tax (1% to 10%) is
-          set by its creator when it launches and is applied by the Clanker contracts on every buy and sell. Part of that
-          tax goes to Clanker under its own rules, and the creator can send part of it to a wallet of their choice or to
-          be burned. The tax rate and split are shown on each token's page.
+          KIPS does not charge a launch fee; you pay the X Layer network fee (gas) in OKB. Each token's total tax (0.3% to
+          3%) is chosen by its creator at launch, never changes, and is applied by Xeno's contracts on every buy and
+          sell. Part of it goes to Xeno under its own rules, and the rest, the creator fee, goes to the wallet the creator
+          chose. The tax and the creator fee are shown on each token's page.
         </p>
       </Section>
 
@@ -190,7 +191,7 @@ export function Terms() {
 
       <Section title="7. Third-party services">
         <p>
-          KIPS relies on services it does not control, including Base, Clanker, Uniswap, wallet apps, RPC providers, IPFS
+          KIPS relies on services it does not control, including X Layer, Xeno, Uniswap, wallet apps, RPC providers, IPFS
           and X profile data. Your use of them is governed by their own terms, and KIPS is not responsible for their
           availability, accuracy or conduct.
         </p>

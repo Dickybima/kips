@@ -17,12 +17,13 @@ export interface Answers {
   telegram: string;
   wallet: string;
   tax: string;
-  burn: string;
+  /** Anti-sniper period in seconds: 0, 30, 60 or 120. */
+  guard: string;
   buy: string;
 }
 
 export interface WizardContext {
-  /** Clanker's bounds on the trading tax, in basis points; null while unknown. */
+  /** Bounds on the trading tax, in basis points; null while unknown. */
   minTaxBps?: number | null;
   maxTaxBps: number | null;
 }
@@ -84,46 +85,41 @@ export const STEPS: Step[] = [
   { key: "telegram", ask: () => "Telegram link? (enter to skip)", fallback: "", parse: text("Telegram link", LIMITS.social) },
   {
     key: "wallet",
-    ask: () => "Agent wallet that earns the creator share of the tax? (enter to use your own wallet)",
+    ask: () => "Agent wallet that earns the creator fee? (enter to use your own wallet)",
     fallback: "",
     parse: (raw) => (isAddress(raw) ? raw : fail("That is not a valid address.")),
   },
   {
     key: "tax",
-    ask: (ctx) => {
-      const lo = (ctx.minTaxBps ?? 100) / 100;
-      const hi = (ctx.maxTaxBps ?? 1000) / 100;
-      return `Trading tax % on every buy and sell, ${lo} to ${hi}? (enter for 1)`;
-    },
-    fallback: "1",
-    parse: (raw, ctx) => {
-      const n = Number(raw.replace(/%$/, ""));
-      if (!Number.isFinite(n)) fail("Enter a number, for example 1.");
-      const bps = Math.round(n * 100);
-      const lo = ctx.minTaxBps ?? 100;
-      const hi = ctx.maxTaxBps ?? 1000;
-      if (bps < lo || bps > hi) fail(`The trading tax must be between ${lo / 100}% and ${hi / 100}%.`);
-      if (Math.abs(n * 100 - bps) > 1e-9) fail("Use at most two decimals, for example 2.5.");
+    ask: () => `Total tax on every buy and sell: ${TAX_CHOICES.join(", ")}%? (enter for 3, the creator earns 2% of each trade)`,
+    fallback: "3",
+    parse: (raw) => {
+      const v = raw.toLowerCase().replace(/%$/, "").trim();
+      if (v === "no" || v === "none" || v === "no tax" || v === "0") return "0.3";
+      const n = Number(v);
+      if (!TAX_CHOICES.includes(n)) fail(`Xeno offers a total tax of ${TAX_CHOICES.join(", ")}% (0.3% is "No tax": no creator fee).`);
       return String(n);
     },
   },
   {
-    key: "burn",
-    ask: () => "Burn part of every tax? Share of the tax to burn, in % (enter for none)",
+    key: "guard",
+    ask: () => "Anti-sniper period, limiting buys right after launch: 0, 30, 60 or 120 seconds? (enter for none)",
     fallback: "0",
     parse: (raw) => {
-      const v = raw.toLowerCase().replace(/%$/, "");
-      if (v === "no" || v === "n" || v === "none") return "0";
+      const v = raw.toLowerCase().replace(/\s*(s|sec|secs|seconds)$/, "").trim();
+      if (v === "no" || v === "none" || v === "off") return "0";
+      if (v === "1m" || v === "1 min") return "60";
+      if (v === "2m" || v === "2 min") return "120";
       const n = Number(v);
-      if (!Number.isFinite(n) || n < 0 || n > 100) fail("Enter a share from 0 to 100, for example 25.");
-      return String(Math.round(n * 100) / 100);
+      if (![0, 30, 60, 120].includes(n)) fail("Pick 0, 30, 60 or 120 seconds.");
+      return String(n);
     },
   },
   {
     key: "buy",
-    ask: () => "Initial buy in ETH, made in the launch transaction? (enter for none)",
+    ask: () => "Opening buy in OKB, made in the launch transaction (up to 5% of the supply, about 1 OKB)? (enter for none)",
     fallback: "",
-    parse: (raw) => (parseAmount(raw) !== null ? raw : fail("Enter an ETH amount, for example 0.05.")),
+    parse: (raw) => (parseAmount(raw.replace(/\s*okb$/i, "")) !== null ? raw.replace(/\s*okb$/i, "") : fail("Enter an OKB amount, for example 0.1.")),
   },
 ];
 
@@ -152,7 +148,9 @@ export function toLaunchForm(a: Answers): LaunchForm {
   };
 }
 
+/** The total taxes Xeno offers, in %. 0.3% is its "No tax": no creator fee, all to Xeno. */
+export const TAX_CHOICES = [0.3, 1, 1.5, 2, 2.5, 3];
+
 export const taxBps = (a: Answers) => Math.round(Number(a.tax) * 100);
-/** Share of the tax to burn, in basis points of the tax. */
-export const burnShareBps = (a: Answers) => Math.round(Number(a.burn || 0) * 100);
+export const guardSeconds = (a: Answers) => Number(a.guard || 0);
 export const initialBuyWei = (a: Answers) => (a.buy ? (parseAmount(a.buy) ?? 0n) : 0n);

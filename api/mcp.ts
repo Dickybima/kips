@@ -2,7 +2,7 @@
 //
 // Model Context Protocol over Streamable HTTP, stateless: every POST carries
 // one JSON-RPC message (or a batch) and gets a JSON answer. AI clients
-// (Claude, Cursor, ...) use it to read KIPS tokens on Base, quote
+// (Claude, Cursor, ...) use it to read KIPS tokens on X Layer, quote
 // trades, rank X profiles and prepare launches and trades.
 //
 // The server never holds keys and never sends a transaction. "prepare_*"
@@ -10,57 +10,57 @@
 // reviews it and signs in their own wallet.
 //
 // Vercel Functions cannot import the app's own files at runtime, so the chain
-// reads are written out here; npm packages (viem, clanker-sdk) import fine.
-// Tokens launch on Clanker v5 and trade in Uniswap v4 pools; quotes come from
-// Uniswap's V4Quoter, so the pool's taxes are already in them.
-import { TaxLaunchHook_abi, TaxLaunchToken_abi, TaxRWAERC20LaunchpadFactory_abi } from "clanker-sdk/v5";
-import { createPublicClient, encodeAbiParameters, formatEther, http, isAddress, keccak256, parseAbi, parseEther, type Address, type Hex } from "viem";
-import { base } from "viem/chains";
+// reads are written out here; npm packages (viem) import fine. Tokens launch
+// on Xeno: each starts on a price curve inside a Uniswap v4 pool and migrates
+// in the same pool once the curve has raised its target. Quotes are computed
+// from the pool's price and liquidity, the same way the KIPS site does.
+import { createPublicClient, defineChain, encodeAbiParameters, erc20Abi, formatEther, http, isAddress, keccak256, parseAbi, parseEther, type Address, type Hex } from "viem";
 
 declare const process: { env: Record<string, string | undefined> };
 
-export const SERVER = { name: "kips", title: "KIPS", version: "2.0.0" };
+export const SERVER = { name: "kips", title: "KIPS", version: "3.0.0" };
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
-const RPC = process.env.VITE_RPC_URL || "https://base-rpc.publicnode.com";
-const FACTORY: Address = "0x572e88D3cD7f23E4241EB6ceDD96667271bF09A0";
-const HOOK: Address = "0x5E320eA6278107968C119942E57d876c5F922AcC";
-const QUOTER: Address = "0x0d5e0F971ED27FBfF6c2837bf31316121532048D";
-const STATE_VIEW: Address = "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71";
-/** The official $KIPS on Base; empty until it launches there. */
+const RPC = process.env.VITE_RPC_URL || "https://rpc.xlayer.tech";
+const FACTORY: Address = "0xd8661274b6b7e4c576a18cbd797f7727d73608e4";
+const HOOK: Address = "0xe6962a9523ae386c231b195892f0c6cd478ae8ec";
+const STATE_VIEW: Address = "0x76fd297e2d437cd7f76d50f01afe6160f86e9990";
+/** The official $KIPS on X Layer; empty until it launches there. */
 const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
 const HIDDEN = new Set<string>([]);
-/** KIPS moved to Base after this block. */
-const KIPS_START_BLOCK = 75_270_000n;
-const LOG_RANGE = 49_000n;
-const KIPS_TAG = "[kips:1]";
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
+const Q96 = 1n << 96n;
 const INITIAL_SUPPLY = 1_000_000_000n * WAD;
 const DEAD: Address[] = ["0x000000000000000000000000000000000000dEaD", "0x0000000000000000000000000000000000000000"];
 const NATIVE: Address = "0x0000000000000000000000000000000000000000";
 const DEFAULT_SLIPPAGE_BPS = 500n;
+const TAX_CHOICES = [0.3, 1, 1.5, 2, 2.5, 3];
 
+const xlayer = defineChain({ id: 196, name: "X Layer", nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 }, rpcUrls: { default: { http: [RPC] } }, contracts: { multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" } } });
 const client = createPublicClient({
-  chain: base,
+  chain: xlayer,
   batch: { multicall: { batchSize: 4096, wait: 10 } },
   transport: http(RPC, { batch: { batchSize: 10 }, retryCount: 3 }),
 });
 
-const factory = { address: FACTORY, abi: TaxRWAERC20LaunchpadFactory_abi } as const;
-const hook = { address: HOOK, abi: TaxLaunchHook_abi } as const;
-const tokenOf = (token: Address) => ({ address: token, abi: TaxLaunchToken_abi }) as const;
-const quoterAbi = parseAbi([
-  "struct PoolKey { address currency0; address currency1; uint24 fee; int24 tickSpacing; address hooks; }",
-  "struct QuoteExactSingleParams { PoolKey poolKey; bool zeroForOne; uint128 exactAmount; bytes hookData; }",
-  "function quoteExactInputSingle(QuoteExactSingleParams params) returns (uint256 amountOut, uint256 gasEstimate)",
+const factoryAbi = parseAbi([
+  "function quotes(address quote) view returns (bool enabled, bool listed, uint8 decimals, uint256 target)",
+  "function launchesPaused() view returns (bool)",
+  "function creatorOf(address token) view returns (address)",
 ]);
-const stateViewAbi = parseAbi(["function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)"]);
+const hookAbi = parseAbi([
+  "struct Launch { address quote; uint24 feePpm; uint24 padFeePpm; int24 startTick; int24 targetTick; bool migrated; address payout; uint128 curveLiquidity; uint128 upperLiquidity; uint128 lowerLiquidity; uint256 creatorFees; }",
+  "function launchOf(address token) view returns (Launch)",
+  "function progress(address token) view returns (uint160 sqrtPriceX96, uint256 raised, uint256 raiseTarget, uint256 curveTokensLeft, bool migrated)",
+  "function poolIdOf(address token) view returns (bytes32)",
+]);
+const stateViewAbi = parseAbi(["function getLiquidity(bytes32 poolId) view returns (uint128)"]);
 
 export class ToolError extends Error {}
 
 // ---------------------------------------------------------------------------
-// Pools (Clanker v5: no LP fee, the Clanker hook, the factory tick spacing)
+// Pools (Xeno: the pair asset and the token, no LP fee, tick spacing 10, Xeno's hook)
 
 export interface PoolKey {
   currency0: Address;
@@ -79,16 +79,12 @@ export function poolIdOf(key: PoolKey): Hex {
   );
 }
 
-export function poolKeyFor(token: Address, quote: Address, poolId: Hex, spacings: number[]): PoolKey | null {
+export function poolKeyFor(token: Address, quote: Address): PoolKey {
   const [currency0, currency1] = BigInt(token) < BigInt(quote) ? [token, quote] : [quote, token];
-  for (const tickSpacing of spacings) {
-    const key = { currency0, currency1, fee: 0, tickSpacing, hooks: HOOK };
-    if (poolIdOf(key).toLowerCase() === poolId.toLowerCase()) return key;
-  }
-  return null;
+  return { currency0, currency1, fee: 0, tickSpacing: 10, hooks: HOOK };
 }
 
-/** ETH per whole token, scaled by 1e18, from a pool's sqrt price. */
+/** OKB per whole token, scaled by 1e18, from a pool's sqrt price. */
 export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): bigint {
   if (sqrtPriceX96 === 0n) return 0n;
   const Q192 = 1n << 192n;
@@ -96,8 +92,24 @@ export function priceFromSqrt(sqrtPriceX96: bigint, tokenIsCurrency0: boolean): 
   return tokenIsCurrency0 ? (sq * WAD) / Q192 : (Q192 * WAD) / sq;
 }
 
+/** Tokens out for `quoteIn` OKB on constant liquidity (OKB is currency0). */
+export function curveBuy(sqrtP: bigint, liquidity: bigint, quoteIn: bigint): bigint {
+  if (quoteIn <= 0n || liquidity <= 0n || sqrtP <= 0n) return 0n;
+  const num = liquidity * sqrtP * Q96;
+  const den = liquidity * Q96 + quoteIn * sqrtP;
+  const sqrtNew = (num + den - 1n) / den;
+  return (liquidity * (sqrtP - sqrtNew)) / Q96;
+}
+
+/** OKB out for `tokensIn` on constant liquidity. */
+export function curveSell(sqrtP: bigint, liquidity: bigint, tokensIn: bigint): bigint {
+  if (tokensIn <= 0n || liquidity <= 0n || sqrtP <= 0n) return 0n;
+  const sqrtNew = sqrtP + (tokensIn * Q96) / liquidity;
+  return (liquidity * Q96 * (sqrtNew - sqrtP)) / (sqrtP * sqrtNew);
+}
+
 // ---------------------------------------------------------------------------
-// Chain reads
+// KIPS tokens: the site's list of launches, recorded when each one confirms.
 
 interface Meta {
   token: Address;
@@ -111,97 +123,45 @@ interface Meta {
   block: bigint;
 }
 
-export function splitDescription(description: string): { about: string; category: string | null } {
-  const at = description.lastIndexOf(KIPS_TAG);
-  if (at === -1) return { about: description.trim(), category: null };
-  try {
-    const o = JSON.parse(description.slice(at + KIPS_TAG.length)) as { c?: unknown };
-    return { about: description.slice(0, at).trim(), category: typeof o.c === "string" ? o.c : "other" };
-  } catch {
-    return { about: description.trim(), category: null };
-  }
+interface RegistryEntry {
+  token: Address;
+  block: string;
+  name: string;
+  symbol: string;
+  meta?: Record<string, unknown> | null;
 }
 
-const parseJson = (raw: string): Record<string, unknown> => {
-  try {
-    const v: unknown = JSON.parse(raw);
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
+const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-const PLATFORMS: Record<string, keyof Meta["socials"]> = { x: "twitter", twitter: "twitter", telegram: "telegram", discord: "discord", website: "website" };
-
-async function readMeta(token: Address, block = 0n): Promise<Meta> {
-  const t = tokenOf(token);
-  const extra = (key: string) => client.readContract({ ...t, functionName: "extraMetadata", args: [key] }).catch(() => "");
-  const [name, symbol, image, metadata, context] = await Promise.all([
-    client.readContract({ ...t, functionName: "name" }),
-    client.readContract({ ...t, functionName: "symbol" }),
-    extra("image"),
-    extra("metadata"),
-    extra("context"),
-  ]);
-  const meta = parseJson(metadata);
-  const socials = { twitter: "", telegram: "", discord: "", website: "" };
-  if (Array.isArray(meta.socialMediaUrls)) {
-    for (const x of meta.socialMediaUrls as { platform?: unknown; url?: unknown }[]) {
-      const key = typeof x?.platform === "string" ? PLATFORMS[x.platform.toLowerCase()] : undefined;
-      if (key && typeof x.url === "string" && !socials[key]) socials[key] = x.url;
-    }
-  }
-  const kips = parseJson(context).interface === "KIPS";
-  const { about, category } = splitDescription(typeof meta.description === "string" ? meta.description : "");
-  return { token, name, symbol, logo: image, about, category: category ?? (kips ? "other" : null), kips, socials, block };
+export function metaFromEntry(e: RegistryEntry): Meta {
+  const m = e.meta ?? {};
+  const k = m.kips && typeof m.kips === "object" ? (m.kips as Record<string, unknown>) : {};
+  return {
+    token: e.token,
+    name: e.name || str(m.name),
+    symbol: e.symbol || str(m.symbol),
+    logo: str(m.image),
+    about: str(m.description),
+    category: str(k.category) || "other",
+    kips: true,
+    socials: { twitter: str(m.x) || str(m.twitter), telegram: str(m.telegram), discord: str(m.discord), website: str(m.website) },
+    block: BigInt(e.block || "0"),
+  };
 }
 
-/**
- * Token metadata changes rarely, so it is kept for the life of the instance:
- * a Meta for KIPS tokens, null for other tokens. Failed reads are retried on
- * the next request rather than cached.
- */
-const metaCache = new Map<string, Meta | null>();
-const retry = new Map<string, bigint>();
-let registry: { at: number; head: bigint; agents: Meta[] } | null = null;
+let registry: { at: number; agents: Meta[] } | null = null;
 
-async function readBatch(batch: [Address, bigint][]): Promise<void> {
-  await Promise.all(
-    batch.map(async ([token, block]) => {
-      try {
-        const meta = await readMeta(token, block);
-        const keep = meta.kips || (OFFICIAL !== "" && token.toLowerCase() === OFFICIAL);
-        metaCache.set(token.toLowerCase(), keep ? meta : null);
-        retry.delete(token.toLowerCase());
-      } catch {
-        retry.set(token.toLowerCase(), block);
-      }
-    }),
-  );
-}
-
-/** Every token launched through KIPS on Base, newest first, with the official token on top. */
+/** Every token launched through KIPS on X Layer, newest first, with the official token on top. */
 async function kipsTokens(): Promise<Meta[]> {
-  if (registry && Date.now() - registry.at < 60_000) return registry.agents;
-  const head = await client.getBlockNumber();
-  const floor = registry ? registry.head + 1n : KIPS_START_BLOCK;
-  const todo = new Map<string, [Address, bigint]>();
-  for (const [key, block] of retry) todo.set(key, [key as Address, block]);
-  for (let to = head; to >= floor; to -= LOG_RANGE) {
-    const from = to - LOG_RANGE + 1n > floor ? to - LOG_RANGE + 1n : floor;
-    const logs = await client.getContractEvents({ ...factory, eventName: "Launched", fromBlock: from, toBlock: to, strict: true });
-    for (const l of logs) {
-      const token = l.args.token;
-      if (!metaCache.has(token.toLowerCase())) todo.set(token.toLowerCase(), [token, l.blockNumber]);
-    }
-  }
-  if (OFFICIAL && !metaCache.get(OFFICIAL)) todo.set(OFFICIAL, [OFFICIAL as Address, 0n]);
-  const list = [...todo.values()];
-  for (let i = 0; i < list.length; i += 50) await readBatch(list.slice(i, i + 50));
-  const agents = [...metaCache.values()]
-    .filter((m): m is Meta => m !== null && !HIDDEN.has(m.token.toLowerCase()))
+  if (registry && Date.now() - registry.at < 30_000) return registry.agents;
+  const res = await fetch(`${SITE}/api/registry`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new ToolError("The list of KIPS tokens could not be read right now.");
+  const { tokens } = (await res.json()) as { tokens?: RegistryEntry[] };
+  const agents = (tokens ?? [])
+    .map(metaFromEntry)
+    .filter((m) => !HIDDEN.has(m.token.toLowerCase()))
     .sort((a, b) => (isOfficial(a.token) ? -1 : isOfficial(b.token) ? 1 : a.block > b.block ? -1 : a.block < b.block ? 1 : 0));
-  registry = { at: Date.now(), head, agents };
+  registry = { at: Date.now(), agents };
   return agents;
 }
 
@@ -217,72 +177,82 @@ async function resolveToken(input: string): Promise<Address> {
   return hit.token;
 }
 
-const SPACINGS = [200, 100, 60, 10, 50, 20, 500, 1000, 1];
+/** Name and ticker from the chain, the rest from the KIPS list when KIPS launched it. */
+async function readMeta(token: Address): Promise<Meta> {
+  const [name, symbol, list] = await Promise.all([
+    client.readContract({ address: token, abi: erc20Abi, functionName: "name" }),
+    client.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }),
+    kipsTokens().catch(() => [] as Meta[]),
+  ]);
+  const hit = list.find((m) => m.token.toLowerCase() === token.toLowerCase());
+  return hit ? { ...hit, name, symbol } : { token, name, symbol, logo: "", about: "", category: null, kips: false, socials: { twitter: "", telegram: "", discord: "", website: "" }, block: 0n };
+}
 
 async function readTokenState(token: Address) {
-  const isLaunch = await client.readContract({ ...factory, functionName: "isLaunchToken", args: [token] }).catch(() => false);
-  if (!isLaunch) throw new ToolError(`${token} is not a Clanker token on Base.`);
-  const t = tokenOf(token);
-  const [rights, spacing, meta, supply, ...dead] = await Promise.all([
-    client.readContract({ ...factory, functionName: "creatorRights", args: [token] }),
-    client.readContract({ ...factory, functionName: "tickSpacing" }).catch(() => 200),
-    metaCache.get(token.toLowerCase()) ?? readMeta(token),
-    client.readContract({ ...t, functionName: "totalSupply" }),
-    ...DEAD.map((a) => client.readContract({ ...t, functionName: "balanceOf", args: [a] }).catch(() => 0n)),
+  const launch = await client.readContract({ address: HOOK, abi: hookAbi, functionName: "launchOf", args: [token] }).catch(() => null);
+  if (!launch || (launch.startTick === 0 && launch.targetTick === 0)) throw new ToolError(`${token} is not a Xeno token on X Layer.`);
+  const [poolId, progress, creator, meta, supply, ...dead] = await Promise.all([
+    client.readContract({ address: HOOK, abi: hookAbi, functionName: "poolIdOf", args: [token] }),
+    client.readContract({ address: HOOK, abi: hookAbi, functionName: "progress", args: [token] }),
+    client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "creatorOf", args: [token] }).catch(() => launch.payout),
+    readMeta(token),
+    client.readContract({ address: token, abi: erc20Abi, functionName: "totalSupply" }),
+    ...DEAD.map((a) => client.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [a] }).catch(() => 0n)),
   ]);
-  const poolId = rights.poolId;
-  const [config, slot0] = await Promise.all([
-    client.readContract({ ...hook, functionName: "poolConfig", args: [poolId] }),
-    client.readContract({ address: STATE_VIEW, abi: stateViewAbi, functionName: "getSlot0", args: [poolId] }),
-  ]);
-  const tokenIsCurrency0 = config[1];
-  const quote = config[3];
-  const key = poolKeyFor(token, quote, poolId, [Number(spacing), ...SPACINGS]);
-  if (!key) throw new ToolError("This token's pool could not be found.");
-  const tax = config[12];
+  const key = poolKeyFor(token, launch.quote);
+  if (poolIdOf(key).toLowerCase() !== poolId.toLowerCase()) throw new ToolError("This token's pool could not be found.");
+  const [sqrtPriceX96, raised, raiseTarget, curveTokensLeft, migrated] = progress;
+  const liquidity = migrated
+    ? await client.readContract({ address: STATE_VIEW, abi: stateViewAbi, functionName: "getLiquidity", args: [poolId] })
+    : launch.curveLiquidity;
+  const tokenIsCurrency0 = key.currency0.toLowerCase() === token.toLowerCase();
   const burned = dead.reduce((s, b) => s + b, supply < INITIAL_SUPPLY ? INITIAL_SUPPLY - supply : 0n);
-  const priceWei = priceFromSqrt(slot0[0], tokenIsCurrency0);
   return {
     meta,
     poolId,
     key,
     tokenIsCurrency0,
-    quote,
-    creator: config[4],
-    creatorFeeRecipient: config[5],
-    launchTime: Number(config[8]),
-    buyTaxBps: tax.buyTaxRate / 10_000,
-    sellTaxBps: tax.sellTaxRate / 10_000,
-    burnShareBps: tax.burnAllocationShare / 10_000,
+    quote: launch.quote,
+    creator,
+    creatorFeeRecipient: launch.payout,
+    taxBps: launch.feePpm / 100,
+    creatorFeeBps: (launch.feePpm - launch.padFeePpm) / 100,
     supply,
-    priceWei,
+    sqrtPriceX96,
+    liquidity,
+    raised,
+    raiseTarget,
+    curveTokensLeft,
+    migrated,
+    priceWei: priceFromSqrt(sqrtPriceX96, tokenIsCurrency0),
     burned,
   };
 }
 
 type TokenState = Awaited<ReturnType<typeof readTokenState>>;
 
-/** Tokens (buy) or ETH (sell) out for an exact input, through the pool, taxes included. */
-async function quoteSwap(s: TokenState, side: "buy" | "sell", amountIn: bigint): Promise<bigint> {
-  if (s.quote !== NATIVE) throw new ToolError("This pool is paired with a token other than ETH; KIPS quotes ETH pairs only.");
-  const zeroForOne = side === "buy" ? !s.tokenIsCurrency0 : s.tokenIsCurrency0;
-  try {
-    const { result } = await client.simulateContract({
-      address: QUOTER,
-      abi: quoterAbi,
-      functionName: "quoteExactInputSingle",
-      args: [{ poolKey: s.key, zeroForOne, exactAmount: amountIn, hookData: "0x" }],
-    });
-    return result[0];
-  } catch {
-    throw new ToolError(side === "sell" ? "The pool does not hold enough ETH for this sell, or the amount is too large." : "This buy cannot be quoted right now.");
+const taxOf = (x: bigint, taxBps: number) => (x * BigInt(Math.round(taxBps * 100))) / 1_000_000n;
+
+/** Tokens (buy) or OKB (sell) out for an exact input, after the tax. */
+function quoteSwap(s: TokenState, side: "buy" | "sell", amountIn: bigint): bigint {
+  if (s.quote !== NATIVE || s.tokenIsCurrency0) throw new ToolError("This pool is paired with a token other than OKB; KIPS quotes OKB pairs only.");
+  if (side === "buy") {
+    let out = curveBuy(s.sqrtPriceX96, s.liquidity, amountIn - taxOf(amountIn, s.taxBps));
+    if (!s.migrated && out > s.curveTokensLeft) out = s.curveTokensLeft;
+    if (out <= 0n) throw new ToolError("This amount is too small to trade.");
+    return out;
   }
+  let gross = curveSell(s.sqrtPriceX96, s.liquidity, amountIn);
+  if (!s.migrated && gross > s.raised) gross = s.raised;
+  const out = gross - taxOf(gross, s.taxBps);
+  if (out <= 0n) throw new ToolError("The curve does not hold enough OKB for this sell yet.");
+  return out;
 }
 
 // ---------------------------------------------------------------------------
 // Formatting
 
-/** ETH or token amount as a plain decimal string with at most `dp` decimals. */
+/** OKB or token amount as a plain decimal string with at most `dp` decimals. */
 export function amount(wei: bigint, dp = 6): string {
   const s = formatEther(wei);
   const [i, f = ""] = s.split(".");
@@ -390,32 +360,31 @@ interface Tool {
 }
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
-const tokenArg = { type: "string", description: "A 0x contract address on Base, or the ticker of a KIPS token such as ATLAS or $ATLAS." };
+const tokenArg = { type: "string", description: "A 0x contract address on X Layer, or the ticker of a KIPS token such as ATLAS or $ATLAS." };
 
 export const TOOLS: Tool[] = [
   {
     name: "get_launch_info",
     title: "Launch info",
-    description: "How launching a token on KIPS works right now: Clanker v5 on Base, launch fee, supply and the allowed trading tax.",
+    description: "How launching a token on KIPS works right now: Xeno on X Layer, launch fee, supply, tax choices and the curve target.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: READ,
     run: async () => {
-      const [enabled, fee, supply, policy] = await Promise.all([
-        client.readContract({ ...factory, functionName: "launchCreationEnabled" }),
-        client.readContract({ ...factory, functionName: "nativeLaunchFee" }),
-        client.readContract({ ...factory, functionName: "launchSupply" }),
-        client.readContract({ ...factory, functionName: "taxPolicy" }),
+      const [paused, quote] = await Promise.all([
+        client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "launchesPaused" }),
+        client.readContract({ address: FACTORY, abi: factoryAbi, functionName: "quotes", args: [NATIVE] }),
       ]);
-      const b = policy.taxFeeBounds;
       return {
-        network: "Base (chain id 8453)",
-        launchpad: "Clanker v5",
-        launches_enabled: enabled,
-        launch_fee_eth: amount(fee),
-        supply: amount(supply, 0),
-        trading_tax: `${pct(Math.max(b.minimumBuyTaxRate, b.minimumSellTaxRate) / 10_000)} to ${pct(Math.min(b.maximumBuyTaxRate, b.maximumSellTaxRate) / 10_000)} on every buy and sell`,
-        tax_split: "Clanker takes 10% of the tax (at least 0.5% and at most 1% of a trade); the rest goes to the creator, minus any share set to burn.",
-        liquidity: "The whole supply goes into a Uniswap v4 pool at launch; there is no bonding curve.",
+        network: "X Layer (chain id 196), paid in OKB",
+        launchpad: "Xeno",
+        launches_enabled: !paused && quote[0],
+        launch_fee_okb: "0",
+        supply: "1000000000",
+        total_tax_choices: TAX_CHOICES.map((t) => `${t}%`),
+        creator_fee: "0.5% to 2% of each trade (2% at a 3% total tax); 0.3% is 'No tax': no creator fee, all to Xeno.",
+        curve: `Each token starts on a price curve; at ${amount(quote[3], 2)} OKB raised it migrates in the same Uniswap v4 pool and its liquidity is locked for good.`,
+        anti_sniper: "Optional: 30, 60 or 120 seconds during which buys are limited in size.",
+        opening_buy: "Optional buy inside the launch, up to 5% of the supply.",
         how: "Use prepare_launch to get a filled-in KIPS link; the user signs the launch in their own wallet.",
       };
     },
@@ -423,7 +392,7 @@ export const TOOLS: Tool[] = [
   {
     name: "list_agents",
     title: "List KIPS tokens",
-    description: "Tokens launched through KIPS on Base, newest first, with the official $KIPS token on top once it is live. Filter by category or search by name or ticker.",
+    description: "Tokens launched through KIPS on X Layer, newest first, with the official $KIPS token on top once it is live. Filter by category or search by name or ticker.",
     inputSchema: {
       type: "object",
       properties: {
@@ -449,7 +418,7 @@ export const TOOLS: Tool[] = [
   {
     name: "get_token",
     title: "Token details",
-    description: "Live details of a token on Base: price, market cap, buy and sell tax, burn share, burned supply and links.",
+    description: "Live details of a token on X Layer: price, market cap, tax, creator fee, curve progress, burned supply and links.",
     inputSchema: { type: "object", properties: { token: tokenArg }, required: ["token"], additionalProperties: false },
     annotations: READ,
     run: async (a) => {
@@ -457,15 +426,14 @@ export const TOOLS: Tool[] = [
       const s = await readTokenState(token);
       return {
         ...summary(s.meta),
-        price_eth: amount(s.priceWei, 12),
-        market_cap_eth: amount((s.priceWei * s.supply) / WAD, 4),
-        pool: "Uniswap v4 on Base (Clanker v5)",
-        buy_tax: pct(s.buyTaxBps),
-        sell_tax: pct(s.sellTaxBps),
-        burned_share_of_tax: pct(s.burnShareBps),
+        price_okb: amount(s.priceWei, 12),
+        market_cap_okb: amount((s.priceWei * s.supply) / WAD, 4),
+        pool: s.migrated ? "Uniswap v4 on X Layer (migrated, liquidity locked)" : "Xeno curve on X Layer",
+        curve: s.migrated ? "migrated" : `${amount(s.raised, 4)} of ${amount(s.raiseTarget, 4)} OKB raised`,
+        tax: `${pct(s.taxBps)} on every buy and sell`,
+        creator_fee: pct(s.creatorFeeBps),
         creator: s.creator,
-        tax_recipient: s.creatorFeeRecipient,
-        ...(s.launchTime > 0 && { launched_at: new Date(s.launchTime * 1000).toISOString() }),
+        creator_fee_recipient: s.creatorFeeRecipient,
         burned: amount(s.burned, 0),
         burned_share_of_supply: pct((s.burned * BPS) / INITIAL_SUPPLY),
         share_link: shareUrl(token),
@@ -475,32 +443,32 @@ export const TOOLS: Tool[] = [
   {
     name: "quote_buy",
     title: "Quote a buy",
-    description: "How many tokens an ETH amount buys right now in the token's Uniswap v4 pool, after its tax, and the minimum at 5% slippage. Read-only; use prepare_trade to get a link the user can sign.",
+    description: "How many tokens an OKB amount buys right now, after the tax, and the minimum at 5% slippage. Read-only; use prepare_trade to get a link the user can sign.",
     inputSchema: {
       type: "object",
-      properties: { token: tokenArg, eth: { type: "string", description: "ETH to spend, for example \"0.01\"." } },
-      required: ["token", "eth"],
+      properties: { token: tokenArg, okb: { type: "string", description: "OKB to spend, for example \"0.1\"." } },
+      required: ["token", "okb"],
       additionalProperties: false,
     },
     annotations: READ,
     run: async (a) => {
       const token = await resolveToken(String(a.token));
-      const eth = parseEth(a.eth, "eth");
+      const okb = parseEth(a.okb, "okb");
       const s = await readTokenState(token);
-      const out = await quoteSwap(s, "buy", eth);
+      const out = quoteSwap(s, "buy", okb);
       return {
         token: summary(s.meta),
-        eth_in: amount(eth),
+        okb_in: amount(okb),
         tokens_out: amount(out, 4),
         min_tokens_out_at_5pct_slippage: amount((out * (BPS - DEFAULT_SLIPPAGE_BPS)) / BPS, 4),
-        buy_tax: `${pct(s.buyTaxBps)}, already in the quote`,
+        tax: `${pct(s.taxBps)}, already in the quote`,
       };
     },
   },
   {
     name: "quote_sell",
     title: "Quote a sell",
-    description: "How much ETH selling an amount of a token returns right now in its Uniswap v4 pool, after its tax. Read-only.",
+    description: "How much OKB selling an amount of a token returns right now, after the tax. Read-only.",
     inputSchema: {
       type: "object",
       properties: { token: tokenArg, amount: { type: "string", description: "Tokens to sell, for example \"1000000\"." } },
@@ -512,13 +480,13 @@ export const TOOLS: Tool[] = [
       const token = await resolveToken(String(a.token));
       const tokens = parseEth(a.amount, "amount");
       const s = await readTokenState(token);
-      const out = await quoteSwap(s, "sell", tokens);
+      const out = quoteSwap(s, "sell", tokens);
       return {
         token: summary(s.meta),
         tokens_in: amount(tokens, 4),
-        eth_out: amount(out),
-        min_eth_out_at_5pct_slippage: amount((out * (BPS - DEFAULT_SLIPPAGE_BPS)) / BPS),
-        sell_tax: `${pct(s.sellTaxBps)}, already in the quote`,
+        okb_out: amount(out),
+        min_okb_out_at_5pct_slippage: amount((out * (BPS - DEFAULT_SLIPPAGE_BPS)) / BPS),
+        tax: `${pct(s.taxBps)}, already in the quote`,
       };
     },
   },
@@ -587,7 +555,7 @@ export const TOOLS: Tool[] = [
   {
     name: "prepare_launch",
     title: "Prepare a launch",
-    description: "Prepares a KIPS agent-token launch on Base (Clanker v5) and returns a link with every field filled in. Nothing is sent: the user opens the link, reviews it and signs the launch in their own wallet (gas only today; see get_launch_info).",
+    description: "Prepares a KIPS agent-token launch on X Layer (through Xeno) and returns a link with every field filled in. Nothing is sent: the user opens the link, reviews it and signs the launch in their own wallet (gas only; see get_launch_info).",
     inputSchema: {
       type: "object",
       properties: {
@@ -600,9 +568,9 @@ export const TOOLS: Tool[] = [
         website: { type: "string" },
         telegram: { type: "string" },
         endpoint: { type: "string", description: "The agent's own API, MCP or A2A endpoint URL." },
-        initial_buy_eth: { type: "string", description: "Optional ETH to buy in the launch transaction, e.g. \"0.01\"." },
-        tax_pct: { type: "number", minimum: 1, maximum: 10, description: "Trading tax on every buy and sell, in percent, 1 to 10 (default 1)." },
-        burn_pct: { type: "number", minimum: 0, maximum: 100, description: "Share of each tax to burn, in percent (default 0)." },
+        opening_buy_okb: { type: "string", description: "Optional OKB to buy in the launch transaction (up to 5% of the supply, about 1 OKB), e.g. \"0.1\"." },
+        tax_pct: { type: "number", enum: TAX_CHOICES, description: "Total tax on every buy and sell, in percent: 0.3 (no creator fee), 1, 1.5, 2, 2.5 or 3 (default 3, of which 2% goes to the creator)." },
+        anti_sniper_seconds: { type: "integer", enum: [0, 30, 60, 120], description: "Optional anti-sniper period that limits buys right after launch (default 0)." },
       },
       required: ["name", "ticker"],
       additionalProperties: false,
@@ -612,11 +580,11 @@ export const TOOLS: Tool[] = [
       const name = checkText(a.name, "name", LIMITS.name, true)!;
       const ticker = checkText(String(a.ticker ?? "").replace(/^\$/, "").toUpperCase(), "ticker", LIMITS.symbol, true)!;
       if (/\s/.test(ticker)) throw new ToolError("A ticker cannot contain spaces.");
-      const buy = a.initial_buy_eth !== undefined && String(a.initial_buy_eth).trim() !== "" ? amount(parseEth(a.initial_buy_eth, "initial_buy_eth")) : undefined;
+      const buy = a.opening_buy_okb !== undefined && String(a.opening_buy_okb).trim() !== "" ? amount(parseEth(a.opening_buy_okb, "opening_buy_okb")) : undefined;
       const fee = a.tax_pct !== undefined ? Number(a.tax_pct) : undefined;
-      if (fee !== undefined && (!Number.isFinite(fee) || fee < 1 || fee > 10)) throw new ToolError("tax_pct must be between 1 and 10.");
-      const burn = a.burn_pct !== undefined ? Number(a.burn_pct) : undefined;
-      if (burn !== undefined && (!Number.isFinite(burn) || burn < 0 || burn > 100)) throw new ToolError("burn_pct must be between 0 and 100.");
+      if (fee !== undefined && !TAX_CHOICES.includes(fee)) throw new ToolError("tax_pct must be 0.3, 1, 1.5, 2, 2.5 or 3.");
+      const guard = a.anti_sniper_seconds !== undefined ? Number(a.anti_sniper_seconds) : undefined;
+      if (guard !== undefined && ![0, 30, 60, 120].includes(guard)) throw new ToolError("anti_sniper_seconds must be 0, 30, 60 or 120.");
       const x = a.x ? parseHandle(a.x) ?? undefined : undefined;
       if (a.x && !x) throw new ToolError("x must be an X username or profile link.");
       const params = {
@@ -630,8 +598,8 @@ export const TOOLS: Tool[] = [
         telegram: checkText(a.telegram, "telegram", LIMITS.social),
         endpoint: checkUrl(a.endpoint, "endpoint"),
         buy,
-        fee: fee !== undefined ? String(fee) : undefined,
-        burn: burn !== undefined ? String(burn) : undefined,
+        tax: fee !== undefined ? String(fee) : undefined,
+        guard: guard !== undefined ? String(guard) : undefined,
       };
       return {
         link: appLink("launch", params),
@@ -649,7 +617,7 @@ export const TOOLS: Tool[] = [
       properties: {
         side: { type: "string", enum: ["buy", "sell"] },
         token: tokenArg,
-        amount: { type: "string", description: "For buy: ETH to spend (\"0.01\"). For sell: tokens to sell (\"1000000\"), a percentage (\"50%\") or \"all\"." },
+        amount: { type: "string", description: "For buy: OKB to spend (\"0.1\"). For sell: tokens to sell (\"1000000\"), a percentage (\"50%\") or \"all\"." },
       },
       required: ["side", "token", "amount"],
       additionalProperties: false,
@@ -659,11 +627,11 @@ export const TOOLS: Tool[] = [
       const side = String(a.side);
       if (side !== "buy" && side !== "sell") throw new ToolError("side must be buy or sell.");
       const token = await resolveToken(String(a.token));
-      const meta = metaCache.get(token.toLowerCase()) ?? (await readMeta(token));
+      const meta = await readMeta(token);
       const raw = String(a.amount ?? "").trim().toLowerCase();
       let cmd: string;
       if (side === "buy") {
-        cmd = `swap ${amount(parseEth(raw, "amount"))} eth to ${token}`;
+        cmd = `swap ${amount(parseEth(raw, "amount"))} okb to ${token}`;
       } else if (raw === "all" || raw === "max") {
         cmd = `sell all ${token}`;
       } else if (/^\d+(\.\d+)?%$/.test(raw) && Number(raw.slice(0, -1)) > 0 && Number(raw.slice(0, -1)) <= 100) {
@@ -693,8 +661,9 @@ interface RpcRequest {
 }
 
 const INSTRUCTIONS =
-  "KIPS launches AI-agent tokens on Base (chain id 8453) through Clanker v5: each token trades in a Uniswap v4 " +
-  "pool from its first block, with a 1-10% tax on buys and sells. Read tools need no wallet. prepare_launch, " +
+  "KIPS launches AI-agent tokens on X Layer (chain id 196, paid in OKB) through Xeno: each token starts on a " +
+  "price curve and migrates into a locked Uniswap v4 pool at its target, with a 0.3-3% tax on buys and sells. " +
+  "Read tools need no wallet. prepare_launch, " +
   "prepare_trade and tokenize_x_profile never send anything: they return a trykips.app link the user opens and " +
   "signs in their own wallet. Tokens can be named by 0x address or by ticker. " +
   "Agent tokens are high risk; do not present quotes as advice.";
@@ -731,7 +700,7 @@ export async function handle(msg: RpcRequest): Promise<Json | null> {
         const result = await tool.run(args);
         return ok({ content: [{ type: "text", text: toJsonText(result) }], structuredContent: JSON.parse(toJsonText(result)) });
       } catch (e) {
-        const text = e instanceof ToolError ? e.message : `Base could not be read right now (${e instanceof Error ? e.message.split("\n")[0].slice(0, 160) : "error"}). Try again.`;
+        const text = e instanceof ToolError ? e.message : `X Layer could not be read right now (${e instanceof Error ? e.message.split("\n")[0].slice(0, 160) : "error"}). Try again.`;
         return ok({ content: [{ type: "text", text }], isError: true });
       }
     }
