@@ -5,7 +5,7 @@ import { LogoError, prepareLogo, uploadLogo } from "../lib/kips/image";
 import { Label } from "../components/Ui";
 import { ShareButtons } from "../components/Share";
 import { validateLaunchForm } from "../lib/kips/agent";
-import { parseIntent, parseQuick } from "../lib/kips/intent";
+import { parseLaunchMessage } from "../lib/kips/intent";
 import { routeParams, launchPrefill } from "../lib/kips/prefill";
 import { STEPS, answerStep, guardSeconds, initialBuyWei, taxBps, toLaunchForm, type Answers } from "../lib/kips/wizard";
 import { errMsg, fmt, launchFeeText, shortAddr } from "../lib/format";
@@ -278,13 +278,13 @@ export function Agent() {
     }
 
     const wasReady = nextToAsk(answersRef.current) === undefined;
-    const fields = parseIntent(text);
+    // "Atlas $ATLAS does things" fills name, ticker and description at once;
+    // "key: value" pairs set any field, at any time.
+    const expectsName = pending.current === "name" || pending.current === "symbol";
+    const fields = parseLaunchMessage(text, expectsName);
     if (Object.keys(fields).length > 0) {
       return nextQuestion(applyFields(fields), wasReady, Object.keys(fields) as (keyof Answers)[]);
     }
-    // "Atlas $ATLAS does things" fills name, ticker and description at once.
-    const quick = pending.current === "name" || pending.current === "symbol" ? parseQuick(text) : {};
-    if (Object.keys(quick).length > 0) return nextQuestion(applyFields(quick));
     if (pending.current) {
       const step = STEPS.find((s) => s.key === pending.current)!;
       const res = answerStep(step, text, ctx());

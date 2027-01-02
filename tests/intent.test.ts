@@ -63,3 +63,16 @@ describe("parseQuick", () => {
     expect(parseQuick("name: Atlas")).toEqual({});
   });
 });
+
+describe("launch chat messages", async () => {
+  const { parseLaunchMessage } = await import("../src/lib/kips/intent");
+  it("reads Name $TICKER description even when the description has keywords", () => {
+    expect(parseLaunchMessage("Kips $KIPS Your agent works. Now let it earn.", true)).toEqual({ name: "Kips", symbol: "KIPS", about: "Your agent works. Now let it earn." });
+    expect(parseLaunchMessage("Atlas $ATLAS Finds momentum on X Layer and trades it", true)).toMatchObject({ name: "Atlas", symbol: "ATLAS" });
+  });
+  it("still takes key: value pairs first, and bare keys when no name is expected", () => {
+    expect(parseLaunchMessage("tax: 3 guard: 60", false)).toEqual({ tax: "3", guard: "60" });
+    expect(parseLaunchMessage("name: Atlas ticker: ATLAS", true)).toMatchObject({ name: "Atlas", symbol: "ATLAS" });
+    expect(parseLaunchMessage("x @atlas", false)).toEqual({ twitter: "https://x.com/atlas" });
+  });
+});

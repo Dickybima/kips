@@ -103,3 +103,19 @@ export function parseQuick(text: string): Partial<Answers> {
   if (!name) return {};
   return { name, symbol: m[2], ...(m[3] ? { about: m[3].trim() } : {}) };
 }
+
+/**
+ * What a launch-chat message fills in. "Name $TICKER description" wins over
+ * bare keywords, so words like "agent" or "x" inside the description are not
+ * read as fields; "key: value" pairs always win.
+ */
+export function parseLaunchMessage(text: string, expectsName: boolean): Partial<Answers> {
+  const hasPairs = /(^|[\s,;])[a-z-]+\s*[:=]/i.test(text);
+  if (!hasPairs && expectsName) {
+    const quick = parseQuick(text);
+    if (Object.keys(quick).length > 0) return quick;
+  }
+  const fields = parseIntent(text);
+  if (Object.keys(fields).length > 0) return fields;
+  return expectsName ? parseQuick(text) : {};
+}
