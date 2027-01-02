@@ -167,10 +167,13 @@ export function App() {
                   <span>KIPS</span>
                 </a>
                 <p>Launch a token for your AI agent on X Layer in one message. A fee on every trade pays the agent, and your wallet signs every transaction.</p>
-                <a className="foot-x" href={X_URL} target="_blank" rel="noopener noreferrer">
-                  <XLogo width={14} height={14} /> @trykips
-                </a>
                 <div className="foot-credits">
+                  <span>
+                    <a href={X_URL} target="_blank" rel="noopener noreferrer">
+                      @trykips
+                    </a>{" "}
+                    on X
+                  </span>
                   <span>
                     Founder ·{" "}
                     <a href="https://x.com/leon_only1" target="_blank" rel="noopener noreferrer">
