@@ -25,8 +25,8 @@ const RPC = process.env.VITE_RPC_URL || "https://rpc.xlayer.tech";
 const FACTORY: Address = "0xd8661274b6b7e4c576a18cbd797f7727d73608e4";
 const HOOK: Address = "0xe6962a9523ae386c231b195892f0c6cd478ae8ec";
 const STATE_VIEW: Address = "0x76fd297e2d437cd7f76d50f01afe6160f86e9990";
-/** The official $KIPS on X Layer; empty until it launches there. */
-const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
+/** The official $KIPS on X Layer (launched on Xeno). */
+const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "0xC656869a3BaA018887B41FDD1240F8EeEbC9c2b2").toLowerCase();
 const HIDDEN = new Set<string>([]);
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
@@ -157,7 +157,18 @@ async function kipsTokens(): Promise<Meta[]> {
   const res = await fetch(`${SITE}/api/registry`, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new ToolError("The list of KIPS tokens could not be read right now.");
   const { tokens } = (await res.json()) as { tokens?: RegistryEntry[] };
-  const agents = (tokens ?? [])
+  const list = tokens ?? [];
+  // The official token was launched on Xeno itself, so it is not in the KIPS list.
+  if (OFFICIAL && !list.some((e) => e.token.toLowerCase() === OFFICIAL)) {
+    list.push({
+      token: "0xC656869a3BaA018887B41FDD1240F8EeEbC9c2b2",
+      block: "0",
+      name: "Kips",
+      symbol: "KIPS",
+      meta: { image: "https://i7leazkgysxe8kln.public.blob.vercel-storage.com/launch/p7rcNjYlY51Vyz7J.png", description: "Your agent works. Now let it earn. Describe it in one message. KIPS turns it into a token on X Layer in a single transaction, and a fee on every buy and sell pays the agent's own wallet. The more it trades, the more it earns.", x: "https://x.com/trykips", website: SITE, kips: { category: "official" } },
+    });
+  }
+  const agents = list
     .map(metaFromEntry)
     .filter((m) => !HIDDEN.has(m.token.toLowerCase()))
     .sort((a, b) => (isOfficial(a.token) ? -1 : isOfficial(b.token) ? 1 : a.block > b.block ? -1 : a.block < b.block ? 1 : 0));

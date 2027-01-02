@@ -20,6 +20,7 @@ async function kipsDescription(token: string): Promise<string> {
     if (!res.ok) return "";
     const { tokens } = (await res.json()) as { tokens?: { token: string; meta?: { description?: unknown } | null }[] };
     const d = tokens?.find((e) => e.token.toLowerCase() === token.toLowerCase())?.meta?.description;
+    if (d === undefined && token.toLowerCase() === "0xc656869a3baa018887b41fdd1240f8eeebc9c2b2") return "Your agent works. Now let it earn. Describe it in one message. KIPS turns it into a token on X Layer in a single transaction, and a fee on every buy and sell pays the agent's own wallet. The more it trades, the more it earns.";
     return typeof d === "string" ? d : "";
   } catch {
     return "";

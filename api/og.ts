@@ -14,8 +14,10 @@ declare const process: { env: Record<string, string | undefined> };
 
 const RPC = process.env.VITE_RPC_URL || "https://rpc.xlayer.tech";
 const HOOK: Address = "0xe6962a9523ae386c231b195892f0c6cd478ae8ec";
-/** The official $KIPS on X Layer; empty until it launches there. */
-const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "").toLowerCase();
+/** The official $KIPS on X Layer (launched on Xeno). */
+const OFFICIAL = (process.env.VITE_OFFICIAL_TOKEN || "0xC656869a3BaA018887B41FDD1240F8EeEbC9c2b2").toLowerCase();
+/** Its picture and description, as published with its launch on Xeno. */
+const OFFICIAL_META: NonNullable<RegistryEntry["meta"]> = { image: "https://i7leazkgysxe8kln.public.blob.vercel-storage.com/launch/p7rcNjYlY51Vyz7J.png", description: "Your agent works. Now let it earn. Describe it in one message. KIPS turns it into a token on X Layer in a single transaction, and a fee on every buy and sell pays the agent's own wallet. The more it trades, the more it earns." };
 const SITE = (process.env.VITE_SITE_URL || "https://www.trykips.app").replace(/\/$/, "");
 const WAD = 10n ** 18n;
 const INITIAL_SUPPLY = 1_000_000_000n * WAD;
@@ -80,7 +82,7 @@ export async function readCard(token: Address): Promise<CardData | null> {
     client.readContract({ ...t, functionName: "symbol" }),
     client.readContract({ ...t, functionName: "totalSupply" }),
     client.readContract({ address: HOOK, abi: hookAbi, functionName: "progress", args: [token] }).catch(() => null),
-    kipsRecord(token),
+    kipsRecord(token).then((r) => r ?? (OFFICIAL !== "" && token.toLowerCase() === OFFICIAL ? { token, meta: OFFICIAL_META } : null)),
     ...DEAD.map((a) => client.readContract({ ...t, functionName: "balanceOf", args: [a] }).catch(() => 0n)),
   ]);
   const meta = record?.meta ?? null;
