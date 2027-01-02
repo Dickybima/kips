@@ -170,6 +170,21 @@ export function App() {
                 <a className="foot-x" href={X_URL} target="_blank" rel="noopener noreferrer">
                   <XLogo width={14} height={14} /> @trykips
                 </a>
+                <div className="foot-credits">
+                  <span>
+                    Founder ·{" "}
+                    <a href="https://x.com/leon_only1" target="_blank" rel="noopener noreferrer">
+                      @leon_only1
+                    </a>
+                  </span>
+                  <span>
+                    Powered by{" "}
+                    <a href="https://x.com/Try_Wink" target="_blank" rel="noopener noreferrer">
+                      @Try_Wink
+                    </a>
+                  </span>
+                  <a href="mailto:hello@trykips.app">hello@trykips.app</a>
+                </div>
               </div>
               <nav className="foot-cols" aria-label="Footer">
                 <div>
@@ -204,21 +219,6 @@ export function App() {
                 <a className="icon-btn" href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="KIPS on X">
                   <XLogo width={16} height={16} />
                 </a>
-              </div>
-              <div className="foot-credits">
-                <span>
-                  Founder ·{" "}
-                  <a href="https://x.com/leon_only1" target="_blank" rel="noopener noreferrer">
-                    @leon_only1
-                  </a>
-                </span>
-                <span>
-                  Powered by{" "}
-                  <a href="https://x.com/Try_Wink" target="_blank" rel="noopener noreferrer">
-                    @Try_Wink
-                  </a>
-                </span>
-                <a href="mailto:hello@trykips.app">hello@trykips.app</a>
               </div>
             </div>
           </div>
