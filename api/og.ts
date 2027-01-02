@@ -289,7 +289,7 @@ export function card(d: CardData, logo: string | null, markSrc: string | null = 
       { display: "flex", marginTop: "auto", border: `1px solid ${C.line}`, background: "rgba(13,15,17,0.85)", borderRadius: 10 },
       stat("Market cap", d.marketCap !== null ? `${short(d.marketCap)} OKB` : "—", C.fg, true),
       stat("Tax", d.buyTaxBps === d.sellTaxBps ? `${d.buyTaxBps / 100}%` : `${d.buyTaxBps / 100}% / ${d.sellTaxBps / 100}%`),
-      d.burned > 0n ? stat("Burned", `${short(d.burned)}`, C.fire) : d.migrated ? stat("Pool", "Migrated") : stat("Curve", `${short(d.raised)} / ${short(d.raiseTarget)} OKB`),
+      d.burned >= WAD ? stat("Burned", `${short(d.burned)}`, C.fire) : d.migrated ? stat("Pool", "Migrated") : stat("Curve", `${short(d.raised)} / ${short(d.raiseTarget)} OKB`),
     ),
     // footer
     h(
