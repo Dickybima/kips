@@ -4,7 +4,6 @@ import { NATIVE, POOL_FEE, TICK_SPACING, UNISWAP, XENO, publicClient } from "./c
 import type { AgentProfile } from "../kips/agent";
 import { parseMetadata } from "../kips/meta";
 import { isHidden } from "../kips/hidden";
-import { OFFICIAL_META, isOfficial } from "../kips/official";
 
 const factory = { address: XENO.factory, abi: xenoFactoryAbi } as const;
 const hook = { address: XENO.hook, abi: xenoHookAbi } as const;
@@ -151,7 +150,6 @@ export async function readTokenMeta(token: Address): Promise<TokenMeta> {
     readRegistry().catch(() => [] as RegistryEntry[]),
   ]);
   const entry = list.find((e) => e.token.toLowerCase() === token.toLowerCase());
-  if (!entry && isOfficial(token)) return metaFrom(token, name, symbol, OFFICIAL_META, false);
   return metaFrom(token, name, symbol, entry?.meta ?? null, !!entry);
 }
 

@@ -675,11 +675,3 @@ ul.note { padding-left: 28px; }
 .legal-section ul { padding-left: 20px; display: grid; gap: 6px; }
 .legal-section b { color: var(--fg); font-weight: 600; }
 .legal-section a { color: var(--accent); }
-
-/* the official token's contract, under the footer credits */
-.foot-ca { margin-top: 18px; }
-.foot-ca-label { display: block; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
-.foot-ca-box { display: inline-flex; align-items: center; gap: 14px; border: 1px solid var(--line); padding: 10px 14px; max-width: 100%; }
-.foot-ca-addr { font-size: 12.5px; font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
-.foot-ca-addr:hover { color: var(--accent); }
-.foot-ca-copy { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--accent); }

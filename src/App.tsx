@@ -6,8 +6,6 @@ import { KipsMark, Menu, Close, Moon, Sun, Wallet, XLogo } from "./components/Ic
 export const X_URL = "https://x.com/trykips";
 import { Ticker } from "./components/Ticker";
 import { interceptLinks, onNavigate } from "./lib/router";
-import { OFFICIAL_TOKEN } from "./lib/kips/official";
-import { CopyButton } from "./components/Ui";
 import { shortAddr } from "./lib/format";
 import { useWallet } from "./lib/wallet";
 import { Agent } from "./pages/Agent";
@@ -190,17 +188,6 @@ export function App() {
                   </span>
                   <a href="mailto:hello@trykips.app">hello@trykips.app</a>
                 </div>
-                {OFFICIAL_TOKEN && (
-                  <div className="foot-ca">
-                    <span className="foot-ca-label">CA · X Layer</span>
-                    <div className="foot-ca-box">
-                      <a href={`/agent/${OFFICIAL_TOKEN}`} className="foot-ca-addr">
-                        {OFFICIAL_TOKEN}
-                      </a>
-                      <CopyButton value={OFFICIAL_TOKEN} label="Copy" className="foot-ca-copy" />
-                    </div>
-                  </div>
-                )}
               </div>
               <nav className="foot-cols" aria-label="Footer">
                 <div>
