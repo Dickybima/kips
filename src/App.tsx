@@ -205,6 +205,21 @@ export function App() {
                   <XLogo width={16} height={16} />
                 </a>
               </div>
+              <div className="foot-credits">
+                <span>
+                  Founder ·{" "}
+                  <a href="https://x.com/leon_only1" target="_blank" rel="noopener noreferrer">
+                    @leon_only1
+                  </a>
+                </span>
+                <span>
+                  Powered by{" "}
+                  <a href="https://x.com/Try_Wink" target="_blank" rel="noopener noreferrer">
+                    @Try_Wink
+                  </a>
+                </span>
+                <a href="mailto:hello@trykips.app">hello@trykips.app</a>
+              </div>
             </div>
           </div>
         </footer>
