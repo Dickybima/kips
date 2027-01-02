@@ -42,16 +42,16 @@ interface Msg {
   href?: string;
 }
 
-const EXAMPLES = ["swap 0.01 okb to atlas", "buy atlas with 0.05 okb", "sell 50% atlas", "price atlas", "balance"];
+const EXAMPLES = ["swap 0.01 okb to kips", "buy kips with 0.05 okb", "sell 50% kips", "price kips", "balance"];
 
 const HELP = [
-  "swap 0.1 okb to atlas    buy with OKB",
-  "buy atlas with 0.1 okb   same thing",
-  "sell 50% atlas           sell a share of your bag",
-  "swap 1000 atlas to okb   sell an exact amount",
-  "sell all atlas           sell everything",
-  "price atlas              price, market cap, taxes",
-  "balance [atlas]          your OKB and token balances",
+  "swap 0.1 okb to kips     buy with OKB",
+  "buy kips with 0.1 okb    same thing",
+  "sell 50% kips            sell a share of your bag",
+  "swap 1000 kips to okb    sell an exact amount",
+  "sell all kips            sell everything",
+  "price kips               price, market cap, taxes",
+  "balance [kips]           your OKB and token balances",
   "slippage 3%              set max slippage (now {S})",
   "confirm / cancel         execute or drop the quoted order",
   "Tokens: the ticker of a KIPS agent, or any Xeno token's 0x address on X Layer.",
@@ -99,7 +99,7 @@ export function Terminal() {
     greeted.current = true;
     say(
       "kips",
-      "This is the KIPS terminal. Trade KIPS agent tokens on X Layer by chat, e.g. swap 0.01 okb to atlas. Every order is quoted from its Xeno pool and simulated before your wallet is asked to sign. Type help for all commands.",
+      "This is the KIPS terminal. Trade KIPS agent tokens on X Layer by chat, e.g. swap 0.01 okb to kips. Every order is quoted from its Xeno pool and simulated before your wallet is asked to sign. Type help for all commands.",
     );
     scanning.current = (async () => {
       const off = OFFICIAL_TOKEN ? await refFor(OFFICIAL_TOKEN).catch(() => null) : null;
@@ -195,7 +195,7 @@ export function Terminal() {
 
   async function execute() {
     const o = orderRef.current;
-    if (!o) return say("kips", "There's no order to confirm. Ask for a quote first, e.g. swap 0.01 okb to atlas.", "dim");
+    if (!o) return say("kips", "There's no order to confirm. Ask for a quote first, e.g. swap 0.01 okb to kips.", "dim");
     if (!account) return say("kips", "Connect a wallet first.", "err");
     say("kips", "Simulating on X Layer, then confirm in your wallet…", "dim");
     try {
@@ -231,7 +231,7 @@ export function Terminal() {
   async function balance(token: string | null) {
     if (!account) return say("kips", "Connect a wallet first.", "err");
     const eth = await publicClient.getBalance({ address: account });
-    if (!token) return say("kips", `${shortAddr(account)} holds ${fmt(eth)} OKB. Ask balance atlas for a token.`);
+    if (!token) return say("kips", `${shortAddr(account)} holds ${fmt(eth)} OKB. Ask balance kips for a token.`);
     const r = await resolve(token);
     if (!r) return;
     const b = await readBalances(r.token, account);
@@ -258,7 +258,7 @@ export function Terminal() {
       return say("kips", `Max slippage set to ${pct(bps)}. It applies to the next quote.`, "ok");
     }
     const intent = parseTrade(text);
-    if (!intent) return say("kips", "I didn't catch that. Try swap 0.01 okb to atlas, sell 50% atlas, or type help.", "dim");
+    if (!intent) return say("kips", "I didn't catch that. Try swap 0.01 okb to kips, sell 50% kips, or type help.", "dim");
     setOrder(null); // a new request replaces any pending quote
     if (intent.kind === "price") return price(intent.token);
     if (intent.kind === "balance") return balance(intent.token);
@@ -322,7 +322,7 @@ export function Terminal() {
             ref={field}
             rows={1}
             value={input}
-            placeholder="swap 0.01 okb to atlas…"
+            placeholder="swap 0.01 okb to kips…"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
